@@ -281,7 +281,11 @@ fn read_pec(d: &[u8], start: usize) -> Result<StitchFile> {
         ));
     }
     let (blocks, notes) = bld.finish(&palette, true);
-    Ok(StitchFile { name, blocks, notes })
+    Ok(StitchFile {
+        name,
+        blocks,
+        notes,
+    })
 }
 
 fn read_dst(d: &[u8]) -> Result<StitchFile> {
@@ -332,7 +336,11 @@ fn read_dst(d: &[u8]) -> Result<StitchFile> {
         }
     }
     let (blocks, notes) = bld.finish(&colors, true);
-    Ok(StitchFile { name, blocks, notes })
+    Ok(StitchFile {
+        name,
+        blocks,
+        notes,
+    })
 }
 
 /// EXP and JEF share the stitch encoding; `jump_code` differs (EXP 0x04, JEF 0x02).
@@ -470,10 +478,7 @@ fn read_vp3(d: &[u8]) -> Result<StitchFile> {
         let read = (|| -> Result<bool> {
             f.take(3)?; // 00 05 00
             let len = f.i32()?;
-            let Some(whole) = usize::try_from(len)
-                .ok()
-                .and_then(|n| f.at.checked_add(n))
-            else {
+            let Some(whole) = usize::try_from(len).ok().and_then(|n| f.at.checked_add(n)) else {
                 bail!("VP3 thread block has no length")
             };
             // (Longer than the file: what's there of it.)

@@ -87,7 +87,12 @@ pub fn brother_number(c: [u8; 3]) -> Option<&'static str> {
 /// The nearest thread in each chart, by the studio's perceptual distance:
 /// Brother's (the PEC palette's name, with its Brother number) and
 /// Janome's (name, code). ((name, number), (name, code))
-pub fn nearest_threads(c: [u8; 3]) -> ((&'static str, Option<&'static str>), (&'static str, &'static str)) {
+pub fn nearest_threads(
+    c: [u8; 3],
+) -> (
+    (&'static str, Option<&'static str>),
+    (&'static str, &'static str),
+) {
     let d = |r: u8, g: u8, b: u8| perceptual_distance(c, [r, g, b]);
     let &(r, g, b, n) = PEC_PALETTE
         .iter()

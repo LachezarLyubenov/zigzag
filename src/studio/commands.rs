@@ -226,8 +226,8 @@ pub enum Entry {
 pub const RECENT_TITLE: &str = "Open Recent";
 pub const CLEAR_RECENT: &str = "Clear Menu";
 
-use Entry::{Item, Sep, Sub};
 use Entry::Recent as RecentMenu;
+use Entry::{Item, Sep, Sub};
 
 pub fn menus() -> Vec<(&'static str, Vec<Entry>)> {
     let mut export: Vec<Entry> = zigzag::formats::MACHINE_FORMATS
@@ -1219,9 +1219,7 @@ impl Studio {
                     ui.separator();
                 }
                 Sub(title, v) => {
-                    ui.menu_button(row(false, title), |ui| {
-                        self.menu_entries(ui, ctx, v)
-                    });
+                    ui.menu_button(row(false, title), |ui| self.menu_entries(ui, ctx, v));
                 }
                 RecentMenu => {
                     ui.menu_button(row(false, RECENT_TITLE), |ui| {
@@ -1310,11 +1308,20 @@ mod tests {
         let grid = text_left(&h, "Grid").expect("Grid is drawn");
         let guides = text_left(&h, "Smart Guides").expect("Smart Guides is drawn");
         let units = text_left(&h, "Units").expect("Units is drawn");
-        assert!((grid - guides).abs() < 0.5, "Grid at {grid}, Smart Guides at {guides}");
-        assert!((grid - units).abs() < 0.5, "Grid at {grid}, the Units submenu at {units}");
+        assert!(
+            (grid - guides).abs() < 0.5,
+            "Grid at {grid}, Smart Guides at {guides}"
+        );
+        assert!(
+            (grid - units).abs() < 0.5,
+            "Grid at {grid}, the Units submenu at {units}"
+        );
         // With room for the check mark before them.
         let left = h.get_by_label("View").rect().left() as f32;
-        assert!(grid > left + MENU_CHECK, "no room for a check: {grid} vs {left}");
+        assert!(
+            grid > left + MENU_CHECK,
+            "no room for a check: {grid} vs {left}"
+        );
     }
 
     #[test]

@@ -184,7 +184,11 @@ fn fix_design(original: &Design, trims: bool) -> (Design, Vec<Fix>) {
     // writer's on top.
     let untied = untied_pieces(&fixed);
     let pieces = piece_count(&fixed);
-    let tied = if pieces > 0 && untied * 2 > pieces { add_ties(&mut fixed) } else { 0 };
+    let tied = if pieces > 0 && untied * 2 > pieces {
+        add_ties(&mut fixed)
+    } else {
+        0
+    };
     fix(
         "ties",
         tied,
@@ -230,7 +234,11 @@ impl Checked {
     pub fn plan(&self, original: bool) -> Vec<u8> {
         // (Neither is given ties here: the original is shown as it came,
         // and the fixed design has its own.)
-        let d = if original { &self.original } else { &self.fixed };
+        let d = if original {
+            &self.original
+        } else {
+            &self.fixed
+        };
         plan::write(d, &self.export_options())
     }
 
@@ -277,9 +285,18 @@ pub fn stats(d: &Design) -> Stats {
         }
     }
     let b = d.bounds();
-    let (w, h) = if b.is_empty() { (0.0, 0.0) } else { (b.width() / 10.0, b.height() / 10.0) };
+    let (w, h) = if b.is_empty() {
+        (0.0, 0.0)
+    } else {
+        (b.width() / 10.0, b.height() / 10.0)
+    };
     Stats {
-        stitches: d.blocks.iter().flat_map(|b| &b.runs).map(|r| r.pts.len()).sum(),
+        stitches: d
+            .blocks
+            .iter()
+            .flat_map(|b| &b.runs)
+            .map(|r| r.pts.len())
+            .sum(),
         colors: colors.len(),
         color_changes: d.blocks.len().saturating_sub(1),
         trims: runs().filter(|r| r.trim_before).count(),
@@ -445,7 +462,13 @@ fn add_ties(d: &mut Design) -> usize {
     let mut tied_now = 0;
     for ((sb, sr), (eb, er)) in pieces(d) {
         let start = !tied(&d.blocks[sb].runs[sr].pts);
-        let end: Polyline = d.blocks[eb].runs[er].pts.iter().rev().take(ENDS).copied().collect();
+        let end: Polyline = d.blocks[eb].runs[er]
+            .pts
+            .iter()
+            .rev()
+            .take(ENDS)
+            .copied()
+            .collect();
         let end_untied = !tied(&end);
         if start {
             tie_start(&mut d.blocks[sb].runs[sr].pts);
@@ -467,7 +490,13 @@ fn untied_pieces(d: &Design) -> usize {
         .into_iter()
         .filter(|&((sb, sr), (eb, er))| {
             let start = &d.blocks[sb].runs[sr].pts;
-            let end: Polyline = d.blocks[eb].runs[er].pts.iter().rev().take(ENDS).copied().collect();
+            let end: Polyline = d.blocks[eb].runs[er]
+                .pts
+                .iter()
+                .rev()
+                .take(ENDS)
+                .copied()
+                .collect();
             !tied(start) || !tied(&end)
         })
         .count()
@@ -503,7 +532,10 @@ fn fits(s: &Stats) -> (Option<(f64, f64)>, Vec<String>) {
         (s.width_mm <= h.0 && s.height_mm <= h.1) || (s.width_mm <= h.1 && s.height_mm <= h.0)
     };
     let profiles = crate::machine::profile::builtin();
-    let mut hoops: Vec<(f64, f64)> = profiles.iter().flat_map(|p| p.hoops.iter().copied()).collect();
+    let mut hoops: Vec<(f64, f64)> = profiles
+        .iter()
+        .flat_map(|p| p.hoops.iter().copied())
+        .collect();
     hoops.sort_by(|a, b| (a.0 * a.1).total_cmp(&(b.0 * b.1)));
     let hoop = hoops.into_iter().find(|&h| fit(h));
     let machines = profiles
@@ -537,7 +569,9 @@ mod tests {
     fn messy() -> StitchFile {
         use super::super::read::StitchBlock;
         let red = [200, 30, 30];
-        let line = |y: f64, from: f64, n: usize| -> Polyline { (0..n).map(|k| P::new(from + 20.0 * k as f64, y)).collect() };
+        let line = |y: f64, from: f64, n: usize| -> Polyline {
+            (0..n).map(|k| P::new(from + 20.0 * k as f64, y)).collect()
+        };
         let mut first = line(0.0, 0.0, 20);
         // Doubled points in the middle, and a 20 mm stitch.
         first.insert(10, first[9]);
@@ -548,9 +582,21 @@ mod tests {
         StitchFile {
             name: "messy".into(),
             blocks: vec![
-                StitchBlock { color: red, runs: vec![first, second], trims: vec![false, false] },
-                StitchBlock { color: red, runs: vec![line(50.0, 0.0, 20)], trims: vec![false] },
-                StitchBlock { color: [20, 20, 120], runs: vec![line(100.0, 0.0, 20)], trims: vec![false] },
+                StitchBlock {
+                    color: red,
+                    runs: vec![first, second],
+                    trims: vec![false, false],
+                },
+                StitchBlock {
+                    color: red,
+                    runs: vec![line(50.0, 0.0, 20)],
+                    trims: vec![false],
+                },
+                StitchBlock {
+                    color: [20, 20, 120],
+                    runs: vec![line(100.0, 0.0, 20)],
+                    trims: vec![false],
+                },
             ],
             notes: Vec::new(),
         }
@@ -589,7 +635,11 @@ mod tests {
         assert_eq!(untied_pieces(&c.fixed), 0);
         // The original is shown as it came: no ties of ZigZag's on it.
         let shown = plan::read(&c.plan(true)).unwrap();
-        assert_eq!(shown.1.lock.style, LockStyle::None, "the original, as it is");
+        assert_eq!(
+            shown.1.lock.style,
+            LockStyle::None,
+            "the original, as it is"
+        );
         // A JEF gets no trims it can't keep.
         let j = check_file(messy(), "jef");
         assert!(j.fixes.iter().all(|f| f.key != "trim"), "{:?}", j.fixes);
@@ -605,14 +655,30 @@ mod tests {
     #[test]
     fn a_piece_with_its_own_ties_gets_no_more() {
         // Three pieces, two with no ties and one tied at both ends.
-        let plain = |x: f64| run(&[(x, 0.0), (x + 20.0, 0.0), (x + 40.0, 0.0), (x + 60.0, 0.0)], true);
+        let plain = |x: f64| {
+            run(
+                &[(x, 0.0), (x + 20.0, 0.0), (x + 40.0, 0.0), (x + 60.0, 0.0)],
+                true,
+            )
+        };
         let tied_run = run(
-            &[(0.0, 50.0), (4.0, 50.0), (0.0, 50.0), (20.0, 50.0), (40.0, 50.0), (36.0, 50.0), (40.0, 50.0)],
+            &[
+                (0.0, 50.0),
+                (4.0, 50.0),
+                (0.0, 50.0),
+                (20.0, 50.0),
+                (40.0, 50.0),
+                (36.0, 50.0),
+                (40.0, 50.0),
+            ],
             true,
         );
         let mut d = Design {
             name: "mixed".into(),
-            blocks: vec![Block { color: [10, 10, 10], runs: vec![plain(0.0), tied_run.clone(), plain(200.0)] }],
+            blocks: vec![Block {
+                color: [10, 10, 10],
+                runs: vec![plain(0.0), tied_run.clone(), plain(200.0)],
+            }],
             ..Default::default()
         };
         assert_eq!(untied_pieces(&d), 2);
@@ -622,7 +688,16 @@ mod tests {
         // Four stitches at each end, out along the piece and back.
         let first = &d.blocks[0].runs[0].pts;
         assert_eq!(first.len(), 4 + 8);
-        assert_eq!(&first[..5], &[P::new(0.0, 0.0), P::new(4.0, 0.0), P::new(0.0, 0.0), P::new(4.0, 0.0), P::new(0.0, 0.0)]);
+        assert_eq!(
+            &first[..5],
+            &[
+                P::new(0.0, 0.0),
+                P::new(4.0, 0.0),
+                P::new(0.0, 0.0),
+                P::new(4.0, 0.0),
+                P::new(0.0, 0.0)
+            ]
+        );
         assert_eq!(first[first.len() - 1], P::new(60.0, 0.0));
         assert_eq!(first[first.len() - 2], P::new(56.0, 0.0));
     }
@@ -631,7 +706,9 @@ mod tests {
     fn zigzags_own_files_need_nothing() {
         // A satin round a tight curve: short inner stitches are meant.
         let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="40mm" viewBox="0 0 40 40"><circle cx="20" cy="20" r="6" fill="none" stroke="#c03" stroke-width="3"/><rect x="4" y="4" width="10" height="10" fill="#036"/></svg>"##;
-        let d = crate::document::Document::from_svg(svg, "curve", None).unwrap().plan();
+        let d = crate::document::Document::from_svg(svg, "curve", None)
+            .unwrap()
+            .plan();
         for ext in ["pes", "dst", "exp"] {
             let c = check(&write_format(&d, ext).unwrap(), ext).unwrap();
             assert!(c.fixes.is_empty(), "{ext}: {:?}", c.fixes);
@@ -645,13 +722,22 @@ mod tests {
             name: "tidy".into(),
             blocks: vec![Block {
                 color: [10, 10, 10],
-                runs: vec![run(&[(0.0, 0.0), (20.0, 0.0), (40.0, 0.0), (60.0, 0.0)], false)],
+                runs: vec![run(
+                    &[(0.0, 0.0), (20.0, 0.0), (40.0, 0.0), (60.0, 0.0)],
+                    false,
+                )],
             }],
             ..Default::default()
         };
         let c = check(&write_format(&tidy, "dst").unwrap(), "dst").unwrap();
         // (The writer's own ties are in it: it's left with them, not given more.)
-        assert!(c.fixes.iter().all(|f| f.key != "join" && f.key != "long" && f.key != "trim"), "{:?}", c.fixes);
+        assert!(
+            c.fixes
+                .iter()
+                .all(|f| f.key != "join" && f.key != "long" && f.key != "trim"),
+            "{:?}",
+            c.fixes
+        );
         assert_eq!(c.lock.style, LockStyle::None, "it has its ties");
         assert_eq!(c.before.stitches, c.after.stitches, "its ties kept");
     }
@@ -673,7 +759,12 @@ mod tests {
         for ext in ["pes", "dst", "exp"] {
             let back = check(&write_format(&d, ext).unwrap(), ext).unwrap();
             // Read back, the cut is a trim, not a carried thread.
-            assert_eq!((back.before.trims, back.before.jumps), (1, 0), "{ext}: {:?}", back.before);
+            assert_eq!(
+                (back.before.trims, back.before.jumps),
+                (1, 0),
+                "{ext}: {:?}",
+                back.before
+            );
         }
     }
 
@@ -682,7 +773,11 @@ mod tests {
         let bytes = check_file(messy(), "dst").write("dst").unwrap();
         let cut = &bytes[..bytes.len() - 6];
         let c = check(cut, "dst").unwrap();
-        assert!(c.notes.iter().any(|n| n.contains("cut short")), "{:?}", c.notes);
+        assert!(
+            c.notes.iter().any(|n| n.contains("cut short")),
+            "{:?}",
+            c.notes
+        );
         assert!(check(b"#PES0001", "pes").is_err(), "too short to read");
     }
 
@@ -691,7 +786,10 @@ mod tests {
         let c = check_file(messy(), "pes");
         let (w, h) = c.hoop.expect("fits a hoop");
         let (dw, dh) = (c.after.width_mm, c.after.height_mm);
-        assert!((dw <= w && dh <= h) || (dw <= h && dh <= w), "{dw}×{dh} in {w}×{h}");
+        assert!(
+            (dw <= w && dh <= h) || (dw <= h && dh <= w),
+            "{dw}×{dh} in {w}×{h}"
+        );
         assert!(!c.machines.is_empty());
     }
 }

@@ -17,3 +17,13 @@ Based on upstream commit `61ab4aaf7ebbbdbd22d4a8482c8e79182693dda4`.
 - `src/studio/plan_keep.rs`: the studio's kept-plan file stores each
   issue's code (file version 2; a version 1 file is planned again). New
   test `each_check_kind_keeps_its_own_place`.
+
+## 2026-11-27: a point budget for SVG import
+
+- `src/svg.rs`: an import (`load_with_tree_and`, which `load` and
+  `Document::from_svg` use) may flatten its paths and text into at most
+  `MAX_IMPORT_POINTS` (4 million) points, and fails with "This SVG has too
+  much detail" past that, instead of using gigabytes: a 160-byte SVG with a
+  circle of radius 4e30 made 195 million points. `flatten_path` outside an
+  import is unlimited, as before. New test
+  `an_svg_whose_curves_make_too_many_points_is_refused`.

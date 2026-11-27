@@ -1,5 +1,9 @@
 //! SVG import: flattens an SVG (via usvg) into fill and stroke shapes in
 //! embroidery units (0.1 mm), carrying colors and stitch parameters.
+//
+// Modified for EmbroIQ, 2026-11-27: an import stops with an error once its
+// curves flatten into more than `MAX_IMPORT_POINTS` points, rather than
+// using gigabytes on an SVG with huge coordinates. Nothing else changes.
 
 use crate::geom::{FillRule, P, Polyline, flatten_cubic, flatten_quad};
 use crate::params::{Kind, Params};
@@ -11,6 +15,42 @@ pub const PX_TO_UNITS: f64 = 254.0 / 96.0;
 
 /// Curve flattening tolerance in embroidery units (0.03 mm).
 const FLATTEN_TOL: f64 = 0.3;
+
+/// The most points one SVG import may flatten its paths and text into
+/// (64 MB of them). A 160-byte file with a circle of radius 4e30 would
+/// otherwise make 195 million, and many large circles do the same in a
+/// small file; any drawing worth stitching has far fewer.
+pub const MAX_IMPORT_POINTS: usize = 4_000_000;
+
+thread_local! {
+    /// Points the import running on this thread may still make, and
+    /// whether one went over (`None` outside an import: no limit).
+    static IMPORT_BUDGET: std::cell::Cell<Option<(usize, bool)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Sets an import's point budget, and puts back what was there when it
+/// ends (however it ends).
+struct Budget(Option<(usize, bool)>);
+
+impl Budget {
+    fn start() -> Budget {
+        Budget(IMPORT_BUDGET.with(|b| b.replace(Some((MAX_IMPORT_POINTS, false)))))
+    }
+
+    /// Whether the import went over.
+    fn over(&self) -> bool {
+        IMPORT_BUDGET
+            .with(|b| b.get())
+            .is_some_and(|(_, over)| over)
+    }
+}
+
+impl Drop for Budget {
+    fn drop(&mut self) {
+        IMPORT_BUDGET.with(|b| b.set(self.0));
+    }
+}
 
 #[derive(Clone, Debug)]
 pub enum Geometry {
@@ -193,8 +233,13 @@ pub fn fontdb() -> std::sync::Arc<usvg::fontdb::Database> {
         db.load_system_fonts();
         // (And the ones that come with ZigZag, and the app's own named
         // before there was a database.)
-        let bundled = bundled_font_dir().map(|d| font_files(&d)).unwrap_or_default();
-        for f in bundled.into_iter().chain(std::mem::take(&mut *waiting_fonts())) {
+        let bundled = bundled_font_dir()
+            .map(|d| font_files(&d))
+            .unwrap_or_default();
+        for f in bundled
+            .into_iter()
+            .chain(std::mem::take(&mut *waiting_fonts()))
+        {
             let _ = db.load_font_file(f);
         }
         std::sync::Arc::new(db)
@@ -398,9 +443,10 @@ fn text_options(doc: Option<&roxmltree::Document>, may_have_text: bool) -> usvg:
 /// `text`, `tspan` or `textPath` naming it.
 pub fn named_fonts(doc: &roxmltree::Document) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
-    for n in doc.descendants().filter(|n| {
-        n.is_element() && matches!(n.tag_name().name(), "text" | "tspan" | "textPath")
-    }) {
+    for n in doc
+        .descendants()
+        .filter(|n| n.is_element() && matches!(n.tag_name().name(), "text" | "tspan" | "textPath"))
+    {
         let from_style = n.attribute("style").and_then(|st| {
             st.split(';').find_map(|d| {
                 let (k, v) = d.split_once(':')?;
@@ -413,7 +459,12 @@ pub fn named_fonts(doc: &roxmltree::Document) -> Vec<(String, String)> {
         let first = list.split(',').next().unwrap_or("").trim();
         let name = first.trim_matches(|c| c == '"' || c == '\'').trim();
         let generic = [
-            "serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui",
+            "serif",
+            "sans-serif",
+            "monospace",
+            "cursive",
+            "fantasy",
+            "system-ui",
         ];
         if name.is_empty() || generic.iter().any(|g| g.eq_ignore_ascii_case(name)) {
             continue;
@@ -494,7 +545,14 @@ pub fn load_with_tree_and<T>(
     };
     let mut shapes = Vec::new();
     let ctx = Inherit::default();
+    let budget = Budget::start();
     walk(tree.root(), &ctx, &mut shapes);
+    if budget.over() {
+        anyhow::bail!(
+            "This SVG has too much detail: its curves make more than {MAX_IMPORT_POINTS} points."
+        );
+    }
+    drop(budget);
     for (i, s) in shapes.iter_mut().enumerate() {
         s.groups.retain(|g| !layers.contains(g));
         s.uid = i;
@@ -653,9 +711,11 @@ fn import_path(path: &usvg::Path, inherited: &Inherit, out: &mut Vec<Shape>) {
         let params = Params {
             // A route belongs to the element's own sewn part, not its group.
             // For a stroke-only element its unprefixed route is the stroke's.
-            via: ctx.stroke.via.clone().or_else(|| {
-                if filled { None } else { ctx.base.via.clone() }
-            }),
+            via: ctx.stroke.via.clone().or_else(
+                || {
+                    if filled { None } else { ctx.base.via.clone() }
+                },
+            ),
             ..base.merged(&ctx.stroke)
         };
         let width = params
@@ -723,7 +783,15 @@ fn import_text(text: &usvg::Text, inherited: &Inherit, out: &mut Vec<Shape>) {
                 // a line was asked for, satin say, a narrow column.)
                 if matches!(
                     params.kind,
-                    Some(Kind::Fill | Kind::Contour | Kind::Applique | Kind::Meander | Kind::Ripple | Kind::Cross | Kind::Tartan)
+                    Some(
+                        Kind::Fill
+                            | Kind::Contour
+                            | Kind::Applique
+                            | Kind::Meander
+                            | Kind::Ripple
+                            | Kind::Cross
+                            | Kind::Tartan
+                    )
                 ) {
                     params.kind = Some(Kind::Run);
                 }
@@ -833,7 +901,16 @@ pub fn flatten_path(
     let mut out = Vec::new();
     let mut cur: Polyline = Vec::new();
     let mut start = P::default();
+    // Points made so far (in `out`), against the import's budget.
+    let budget = IMPORT_BUDGET.with(|b| b.get());
+    let mut made = 0usize;
     for seg in data.segments() {
+        if let Some((left, _)) = budget
+            && made + cur.len() > left
+        {
+            IMPORT_BUDGET.with(|b| b.set(Some((0, true))));
+            return Vec::new();
+        }
         // A segment right after `Close` continues from the subpath start.
         if cur.is_empty() && !matches!(seg, PathSegment::MoveTo(_) | PathSegment::Close) {
             cur.push(start);
@@ -841,6 +918,7 @@ pub fn flatten_path(
         match seg {
             PathSegment::MoveTo(p) => {
                 if cur.len() >= 2 {
+                    made += cur.len();
                     out.push((std::mem::take(&mut cur), false));
                 }
                 cur.clear();
@@ -861,6 +939,7 @@ pub fn flatten_path(
                     if cur.last().unwrap().dist(start) < 1e-6 {
                         cur.pop();
                     }
+                    made += cur.len();
                     out.push((std::mem::take(&mut cur), true));
                 }
                 cur.clear();
@@ -869,6 +948,14 @@ pub fn flatten_path(
     }
     if cur.len() >= 2 {
         out.push((cur, false));
+    }
+    if let Some((left, over)) = budget {
+        let made: usize = out.iter().map(|(l, _)| l.len()).sum();
+        if made > left {
+            IMPORT_BUDGET.with(|b| b.set(Some((0, true))));
+            return Vec::new();
+        }
+        IMPORT_BUDGET.with(|b| b.set(Some((left - made, over))));
     }
     out
 }
@@ -993,6 +1080,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_svg_whose_curves_make_too_many_points_is_refused() {
+        // A circle of radius 4e30: usvg makes 190 000 curves of it, which
+        // would flatten into about 195 million points (3 GB).
+        let huge = br#"<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="20mm"><circle r="4e30"/></svg>"#;
+        let err = load(huge).unwrap_err();
+        assert!(err.to_string().contains("too much detail"), "{err}");
+        // Many ordinary curves add up the same way.
+        let many = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="20mm">{}</svg>"#,
+            r#"<circle r="1e6"/>"#.repeat(700)
+        );
+        assert!(load(many.as_bytes()).is_err());
+        // The budget is the import's own: the next import, and flattening
+        // outside one, aren't limited by it.
+        let small = br#"<svg xmlns="http://www.w3.org/2000/svg" width="20mm" height="20mm"><circle cx="10" cy="10" r="8"/></svg>"#;
+        assert_eq!(load(small).unwrap().len(), 1);
+        assert!(IMPORT_BUDGET.with(|b| b.get()).is_none());
+    }
+
+    #[test]
     fn names_keep_numbers_and_drop_settings() {
         assert_eq!(name_words("wave 1 satin w=2.4"), vec!["wave", "1"]);
         assert_eq!(name_words("sun_fill_a_x3D_-30_#2"), vec!["sun"]);
@@ -1044,7 +1151,12 @@ mod added_fonts_tests {
             return;
         }
         let fams = crate::document::font_families();
-        for f in ["Bebas Neue", "Sacramento", "Hershey Sans", "Relief SingleLine"] {
+        for f in [
+            "Bebas Neue",
+            "Sacramento",
+            "Hershey Sans",
+            "Relief SingleLine",
+        ] {
             assert!(fams.iter().any(|n| n == f), "{f} isn't there");
         }
     }
@@ -1073,14 +1185,26 @@ mod added_fonts_tests {
         assert_eq!(lines.len(), 8);
         assert_eq!(s[0].params.kind, Some(Kind::Run));
         // (Satin asked for: a narrow column along each stroke.)
-        assert_eq!(text_in("Hershey Sans", "satin", "H")[0].params.kind, Some(Kind::Satin));
+        assert_eq!(
+            text_in("Hershey Sans", "satin", "H")[0].params.kind,
+            Some(Kind::Satin)
+        );
         let b = text_in("Bebas Neue", "fill", "H");
         assert!(matches!(b[0].geometry, Geometry::Fill { .. }));
         // A plain outline is never taken for a line.
         assert!(retraced(&[P::new(0.0, 0.0), P::new(10.0, 0.0), P::new(10.0, 10.0)]).is_none());
         assert_eq!(
-            retraced(&[P::new(0.0, 0.0), P::new(10.0, 0.0), P::new(10.0, 10.0), P::new(10.0, 0.0)]),
-            Some(vec![P::new(0.0, 0.0), P::new(10.0, 0.0), P::new(10.0, 10.0)])
+            retraced(&[
+                P::new(0.0, 0.0),
+                P::new(10.0, 0.0),
+                P::new(10.0, 10.0),
+                P::new(10.0, 0.0)
+            ]),
+            Some(vec![
+                P::new(0.0, 0.0),
+                P::new(10.0, 0.0),
+                P::new(10.0, 10.0)
+            ])
         );
     }
 
@@ -1093,7 +1217,10 @@ mod added_fonts_tests {
         if std::env::var_os("ZIGZAG_FONT_DIR").is_some() {
             return;
         }
-        assert_eq!(font_lacks("Hershey Sans", "H\u{2019}s H\u{2019}"), ['\u{2019}']);
+        assert_eq!(
+            font_lacks("Hershey Sans", "H\u{2019}s H\u{2019}"),
+            ['\u{2019}']
+        );
         assert!(font_lacks("Hershey Sans", "Mom's Caf\u{e9}").is_empty());
         assert!(font_lacks("No Such Font Anywhere", "\u{2605}").is_empty());
         // Still a single-line font's lines, the H and the s as they are
@@ -1102,11 +1229,17 @@ mod added_fonts_tests {
         let Geometry::Stroke { lines, .. } = &with[0].geometry else {
             panic!("set in another font: {:?}", with[0].geometry);
         };
-        let Geometry::Stroke { lines: plain, .. } = &text_in("Hershey Sans", "fill", "Hs")[0].geometry
+        let Geometry::Stroke { lines: plain, .. } =
+            &text_in("Hershey Sans", "fill", "Hs")[0].geometry
         else {
             unreachable!()
         };
-        assert!(lines.len() >= plain.len(), "{} vs {}", lines.len(), plain.len());
+        assert!(
+            lines.len() >= plain.len(),
+            "{} vs {}",
+            lines.len(),
+            plain.len()
+        );
         assert_eq!(lines[..3], plain[..3], "the H is Hershey's");
         // An ordinary font keeps its own letters too.
         let star = text_in("Bebas Neue", "fill", "H\u{2605}");
@@ -1128,9 +1261,17 @@ mod added_fonts_tests {
                 };
                 let plain: Vec<Polyline> = lines.iter().map(|(l, _)| l.clone()).collect();
                 let sewn = crate::stitch::stroke::joined(&plain, 5.0);
-                assert_eq!(sewn.len(), lines.len(), "{font} {text:?}: a stroke was dropped");
+                assert_eq!(
+                    sewn.len(),
+                    lines.len(),
+                    "{font} {text:?}: a stroke was dropped"
+                );
                 let d = crate::design::plan("t", &shapes, &crate::design::PlanOptions::default());
-                assert!(d.stitch_count() >= 2 * lines.len(), "{font} {text:?}: {}", d.stitch_count());
+                assert!(
+                    d.stitch_count() >= 2 * lines.len(),
+                    "{font} {text:?}: {}",
+                    d.stitch_count()
+                );
             }
         }
     }

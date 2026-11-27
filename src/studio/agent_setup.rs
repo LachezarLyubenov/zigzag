@@ -79,7 +79,9 @@ impl Job {
 /// An installer's line as the panel shows it: without the arrows and
 /// bullets it starts with ("==> ", "-> ", "• ").
 pub fn status_line(l: &str) -> &str {
-    l.trim().trim_start_matches(|c: char| !c.is_alphanumeric()).trim()
+    l.trim()
+        .trim_start_matches(|c: char| !c.is_alphanumeric())
+        .trim()
 }
 
 impl Drop for Job {
@@ -578,13 +580,18 @@ pub fn sign_in_failure(lines: &[String]) -> String {
         .iter()
         .map(|l| {
             // (Its words, less any address.)
-            let words: Vec<&str> = l.split_whitespace().filter(|w| !w.contains("://")).collect();
+            let words: Vec<&str> = l
+                .split_whitespace()
+                .filter(|w| !w.contains("://"))
+                .collect();
             words.join(" ").trim_end_matches('>').trim().to_string()
         })
         .filter(|l| {
             let lower = l.to_lowercase();
             // (The prompts it printed while waiting.)
-            !l.is_empty() && !lower.starts_with("paste") && !(lower.starts_with("visit") && lower.ends_with(':'))
+            !l.is_empty()
+                && !lower.starts_with("paste")
+                && !(lower.starts_with("visit") && lower.ends_with(':'))
         })
         .collect();
     let tail = said[said.len().saturating_sub(2)..].join(" ");
@@ -670,8 +677,14 @@ mod tests {
 
     #[test]
     fn the_installers_last_line_reads_plainly() {
-        assert_eq!(status_line("==> Installing standalone package"), "Installing standalone package");
-        assert_eq!(status_line("  -> Downloading 2.1.330 "), "Downloading 2.1.330");
+        assert_eq!(
+            status_line("==> Installing standalone package"),
+            "Installing standalone package"
+        );
+        assert_eq!(
+            status_line("  -> Downloading 2.1.330 "),
+            "Downloading 2.1.330"
+        );
         assert_eq!(status_line("• Done"), "Done");
         assert_eq!(status_line("Codex 0.9 installed"), "Codex 0.9 installed");
         assert_eq!(status_line("==>"), "");
@@ -744,11 +757,19 @@ mod tests {
             Some(false)
         );
         assert_eq!(
-            status_says(AgentKind::Antigravity, true, "Fetching available models...\ngemini-4-pro\n"),
+            status_says(
+                AgentKind::Antigravity,
+                true,
+                "Fetching available models...\ngemini-4-pro\n"
+            ),
             Some(true)
         );
         assert_eq!(
-            status_says(AgentKind::Antigravity, false, "flags provided but not defined"),
+            status_says(
+                AgentKind::Antigravity,
+                false,
+                "flags provided but not defined"
+            ),
             None
         );
     }
@@ -756,14 +777,21 @@ mod tests {
     #[test]
     fn reads_antigravitys_result() {
         assert_eq!(
-            agy_result(r#"{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"OK"}}"#),
+            agy_result(
+                r#"{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"OK"}}"#
+            ),
             Some(Ok(()))
         );
         assert_eq!(
-            agy_result(r#"{"event":"result","result":{"conversation_id":"","status":"ERROR","response":"","error":"authentication failed or timed out"}}"#),
+            agy_result(
+                r#"{"event":"result","result":{"conversation_id":"","status":"ERROR","response":"","error":"authentication failed or timed out"}}"#
+            ),
             Some(Err("authentication failed or timed out".into()))
         );
-        assert_eq!(agy_result("Waiting for authentication (timeout 60s)..."), None);
+        assert_eq!(
+            agy_result("Waiting for authentication (timeout 60s)..."),
+            None
+        );
         assert_eq!(
             agy_result(r#"{"event":"step_update","step_update":{"step_index":1}}"#),
             None
@@ -781,9 +809,16 @@ mod tests {
         };
         let agy = line(AgentKind::Antigravity);
         if cfg!(windows) {
-            assert!(agy.contains("irm https://antigravity.google/cli/install.ps1 | iex"), "{agy}");
+            assert!(
+                agy.contains("irm https://antigravity.google/cli/install.ps1 | iex"),
+                "{agy}"
+            );
         } else {
-            assert!(agy.contains("curl -fsSL https://antigravity.google/cli/install.sh") && agy.ends_with("| bash"), "{agy}");
+            assert!(
+                agy.contains("curl -fsSL https://antigravity.google/cli/install.sh")
+                    && agy.ends_with("| bash"),
+                "{agy}"
+            );
         }
         assert!(line(AgentKind::Claude).contains("claude.ai/install"));
         assert!(line(AgentKind::Codex).contains("chatgpt.com/codex/install"));
@@ -793,11 +828,17 @@ mod tests {
     #[test]
     fn antigravity_signs_in_from_a_terminal_of_its_own() {
         let c = agy_sign_in(Path::new("/home/pat/.local/bin/agy"));
-        let args: Vec<String> = c.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        let args: Vec<String> = c
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
         let all = format!("{} {}", c.get_program().to_string_lossy(), args.join(" "));
         assert!(all.contains("script"), "{all}");
         assert!(all.contains("/home/pat/.local/bin/agy"), "{all}");
-        assert!(all.contains("stream-json") && all.contains("--sandbox"), "{all}");
+        assert!(
+            all.contains("stream-json") && all.contains("--sandbox"),
+            "{all}"
+        );
         assert!(all.contains("command(*)"), "no shell: {all}");
         assert!(!all.contains("dangerously"), "{all}");
     }
@@ -860,7 +901,9 @@ mod tests {
         );
         assert_eq!(o, Outcome::Failed);
         match &s.step {
-            Step::Failed { install: true, why, .. } => {
+            Step::Failed {
+                install: true, why, ..
+            } => {
                 assert!(why.contains("Could not resolve host"), "{why}")
             }
             _ => panic!("should say why"),
@@ -878,11 +921,16 @@ mod tests {
             .map(|a| a.to_string_lossy().into_owned())
             .unwrap();
         // (A stand-in for curl with no network.)
-        let line = line.replace("curl -fsSL https://chatgpt.com/codex/install.sh", "sh -c 'echo \"curl: (6) Could not resolve host\" >&2; exit 6'");
+        let line = line.replace(
+            "curl -fsSL https://chatgpt.com/codex/install.sh",
+            "sh -c 'echo \"curl: (6) Could not resolve host\" >&2; exit 6'",
+        );
         assert!(line.contains("exit 6"), "{line}");
         let (o, s) = run(&line, false, None);
         assert_eq!(o, Outcome::Failed);
-        assert!(matches!(&s.step, Step::Failed { install: true, why, .. } if why.contains("Could not resolve host")));
+        assert!(
+            matches!(&s.step, Step::Failed { install: true, why, .. } if why.contains("Could not resolve host"))
+        );
     }
 
     #[cfg(unix)]
@@ -949,7 +997,11 @@ mod tests {
         let (o, s) = agy_sign_in_with("bad");
         assert_eq!(o, Outcome::Failed);
         match &s.step {
-            Step::Failed { install: false, why, .. } => assert!(why.contains("didn't accept that code"), "{why}"),
+            Step::Failed {
+                install: false,
+                why,
+                ..
+            } => assert!(why.contains("didn't accept that code"), "{why}"),
             _ => panic!("says why"),
         }
     }

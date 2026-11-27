@@ -1710,7 +1710,11 @@ pub fn shape_motif(p: &Params) -> Option<crate::stitch::motif::Motif> {
     let m = crate::stitch::motif::Motif {
         lines: lines
             .iter()
-            .map(|l| l.iter().map(|&(x, y)| P::new(mm(x - lo.0), mm(y - lo.1))).collect())
+            .map(|l| {
+                l.iter()
+                    .map(|&(x, y)| P::new(mm(x - lo.0), mm(y - lo.1)))
+                    .collect()
+            })
             .collect(),
         w: mm(w),
         h: mm(h),
@@ -6812,7 +6816,13 @@ mod tests {
         // Rows along the motif's lines: said, and nothing breaks.
         s.params.angle = Some(90.0);
         let d = plan("t", &[s], &PlanOptions::default());
-        assert!(d.notes.iter().any(|(_, n)| n.contains("along the fill's rows")), "{:?}", d.notes);
+        assert!(
+            d.notes
+                .iter()
+                .any(|(_, n)| n.contains("along the fill's rows")),
+            "{:?}",
+            d.notes
+        );
     }
 
     #[test]
@@ -6822,7 +6832,10 @@ mod tests {
         let d = plan("t", &[s], &PlanOptions::default());
         let pts = all_points(&d);
         assert!(pts.len() > 100, "{}", pts.len());
-        assert!(pts.iter().all(|p| p.x >= -0.5 && p.x <= 300.5 && p.y >= -0.5 && p.y <= 300.5));
+        assert!(
+            pts.iter()
+                .all(|p| p.x >= -0.5 && p.x <= 300.5 && p.y >= -0.5 && p.y <= 300.5)
+        );
         let t = plan(
             "t",
             &[shape(fill(sq(0.0, 0.0, 300.0)), Kind::Fill, [0, 0, 0])],

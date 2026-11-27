@@ -2,8 +2,8 @@
 //! selected lettering object.
 
 use crate::app::Studio;
-use eframe::egui;
 use crate::fonts::{FontItem, Have};
+use eframe::egui;
 use zigzag::document::{TextSpec, font_families};
 use zigzag::geom::P;
 use zigzag::params::Kind;
@@ -336,7 +336,12 @@ pub(crate) fn font_list(
         match item.have {
             Have::Here => {}
             Have::Download => {
-                crate::icons::paint(ui.painter(), mark(x), crate::icons::Icon::Download, p.secondary);
+                crate::icons::paint(
+                    ui.painter(),
+                    mark(x),
+                    crate::icons::Icon::Download,
+                    p.secondary,
+                );
                 x -= side + 4.0;
             }
             Have::Getting => {
@@ -345,7 +350,12 @@ pub(crate) fn font_list(
             }
         }
         if item.embroidery {
-            crate::icons::paint(ui.painter(), mark(x), crate::icons::Icon::Stitch, p.secondary);
+            crate::icons::paint(
+                ui.painter(),
+                mark(x),
+                crate::icons::Icon::Stitch,
+                p.secondary,
+            );
         }
         let r = match (here, item.embroidery) {
             (true, false) => r,
@@ -2310,7 +2320,10 @@ mod editing_tests {
         let mut h = Harness::builder()
             .with_size(Vec2::new(1400.0, 1000.0))
             .with_step_dt(1.0 / 60.0)
-            .build_ui_state(|ui, s: &mut Studio| s.frame(ui), Studio::with_file(None, None));
+            .build_ui_state(
+                |ui, s: &mut Studio| s.frame(ui),
+                Studio::with_file(None, None),
+            );
         h.run_steps(3);
         let rect = h.state().canvas_rect;
         let at = h.state().view.to_screen(rect, P::new(0.0, 0.0));
@@ -2327,7 +2340,11 @@ mod editing_tests {
         let s = h.state_mut();
         assert_eq!(s.doc.shapes[0].params.kind, Some(Kind::Satin));
         let fonts = s.fonts();
-        assert!(fonts.iter().any(|f| f.name == "Hershey Sans" && f.embroidery));
+        assert!(
+            fonts
+                .iter()
+                .any(|f| f.name == "Hershey Sans" && f.embroidery)
+        );
         let mut spec = s.doc.lettering(0).unwrap();
         spec.font = "Hershey Sans".into();
         picked_font(&mut spec, &fonts);

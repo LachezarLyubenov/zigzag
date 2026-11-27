@@ -1177,7 +1177,10 @@ mod tests {
         p.agent_log = false;
         p.agent_prompts = false;
         p.auto_update = false;
-        assert!(p.show_jumps, "jump stitches drawn unless they're turned off");
+        assert!(
+            p.show_jumps,
+            "jump stitches drawn unless they're turned off"
+        );
         p.show_jumps = false;
         assert!(p.smart_guides, "smart guides on unless they're turned off");
         p.smart_guides = false;

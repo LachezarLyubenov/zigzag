@@ -158,6 +158,9 @@ mod tests {
         r.note(&work.join("hats/logo.svg"));
         r.note(&work.join("bags/logo.svg"));
         r.note(&work.join("bags/flower.svg"));
-        assert_eq!(r.labels(), ["flower.svg", "logo.svg — bags", "logo.svg — hats"]);
+        assert_eq!(
+            r.labels(),
+            ["flower.svg", "logo.svg — bags", "logo.svg — hats"]
+        );
     }
 }
