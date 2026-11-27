@@ -84,10 +84,12 @@ pub fn joined(lines: &[Polyline], tol: f64) -> Vec<Polyline> {
     // Put the cuts into the lines, the last segment first so the indices
     // of those before stay put, in order along each segment.
     cuts.sort_by(|x, y| {
-        (x.0, x.1).cmp(&(y.0, y.1)).then_with(|| {
-            let s = pts[x.0][x.1];
-            s.dist(x.2).total_cmp(&s.dist(y.2))
-        })
+        (x.0, x.1)
+            .cmp(&(y.0, y.1))
+            .then_with(|| {
+                let s = pts[x.0][x.1];
+                s.dist(x.2).total_cmp(&s.dist(y.2))
+            })
     });
     let mut cut_at: Vec<Vec<usize>> = vec![Vec::new(); pts.len()];
     for (line, seg, q) in cuts.into_iter().rev() {
@@ -299,13 +301,7 @@ mod tests {
         // of the bar at most.
         assert!((260.0..=360.0).contains(&len), "{len}");
         // Everything is sewn: each stroke's middle is on the path.
-        for q in [
-            (0.0, 25.0),
-            (0.0, 75.0),
-            (60.0, 25.0),
-            (60.0, 75.0),
-            (30.0, 50.0),
-        ] {
+        for q in [(0.0, 25.0), (0.0, 75.0), (60.0, 25.0), (60.0, 75.0), (30.0, 50.0)] {
             let q = P::new(q.0, q.1);
             assert!(
                 paths[0]
@@ -352,13 +348,7 @@ mod tests {
 
     #[test]
     fn a_closed_stroke_is_sewn_round_once() {
-        let o = [line(&[
-            (0.0, 0.0),
-            (10.0, 0.0),
-            (10.0, 10.0),
-            (0.0, 10.0),
-            (0.0, 0.0),
-        ])];
+        let o = [line(&[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0), (0.0, 0.0)])];
         let paths = joined(&o, 1.0);
         assert_eq!(paths.len(), 1);
         assert!((crate::geom::polyline_length(&paths[0]) - 40.0).abs() < 1e-9);

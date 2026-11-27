@@ -68,13 +68,11 @@ pub fn os_version() -> Option<String> {
     match std::env::consts::OS {
         "macos" => out("sw_vers", &["-productVersion"]).map(|v| format!("macOS {v}")),
         "windows" => out("cmd", &["/C", "ver"]),
-        "linux" => std::fs::read_to_string("/etc/os-release")
-            .ok()
-            .and_then(|t| {
-                t.lines()
-                    .find_map(|l| l.strip_prefix("PRETTY_NAME="))
-                    .map(|v| v.trim_matches('"').to_string())
-            }),
+        "linux" => std::fs::read_to_string("/etc/os-release").ok().and_then(|t| {
+            t.lines()
+                .find_map(|l| l.strip_prefix("PRETTY_NAME="))
+                .map(|v| v.trim_matches('"').to_string())
+        }),
         _ => None,
     }
 }
@@ -83,14 +81,7 @@ pub fn os_version() -> Option<String> {
 fn hardware() -> (Option<String>, Option<String>) {
     if !cfg!(target_os = "macos") {
         let mem = std::fs::read_to_string("/proc/meminfo").ok().and_then(|t| {
-            let kb: f64 = t
-                .lines()
-                .find_map(|l| l.strip_prefix("MemTotal:"))?
-                .trim()
-                .trim_end_matches("kB")
-                .trim()
-                .parse()
-                .ok()?;
+            let kb: f64 = t.lines().find_map(|l| l.strip_prefix("MemTotal:"))?.trim().trim_end_matches("kB").trim().parse().ok()?;
             Some(format!("{:.0} GB", kb / 1024.0 / 1024.0))
         });
         return (None, mem);
@@ -146,10 +137,7 @@ pub fn details(studio: &Studio, ctx: Option<&egui::Context>) -> Vec<(&'static st
     if let Ok(lang) = std::env::var("LANG")
         && !lang.is_empty()
     {
-        d.push((
-            "Language",
-            lang.split('.').next().unwrap_or(&lang).to_string(),
-        ));
+        d.push(("Language", lang.split('.').next().unwrap_or(&lang).to_string()));
     }
     d
 }
@@ -311,11 +299,7 @@ impl Studio {
                             .desired_width(w),
                     )
                     .labelled_by(msg.id);
-                if !busy
-                    && s.message.is_empty()
-                    && !r.has_focus()
-                    && ui.memory(|m| m.focused().is_none())
-                {
+                if !busy && s.message.is_empty() && !r.has_focus() && ui.memory(|m| m.focused().is_none()) {
                     r.request_focus();
                 }
                 ui.add_space(crate::theme::space::S);
@@ -330,18 +314,12 @@ impl Studio {
                 // What goes with it, to see before it does.
                 ui.add_space(crate::theme::space::S);
                 egui::CollapsingHeader::new(
-                    egui::RichText::new("Sent with it: about this computer")
-                        .size(12.0)
-                        .color(p.secondary),
+                    egui::RichText::new("Sent with it: about this computer").size(12.0).color(p.secondary),
                 )
                 .id_salt("support-details")
                 .show(ui, |ui| {
                     for (k, v) in &s.details {
-                        ui.label(
-                            egui::RichText::new(format!("{k}: {v}"))
-                                .size(12.0)
-                                .color(p.secondary),
-                        );
+                        ui.label(egui::RichText::new(format!("{k}: {v}")).size(12.0).color(p.secondary));
                     }
                 });
                 if let Some(e) = &s.error {
@@ -377,27 +355,14 @@ mod tests {
 
     #[test]
     fn what_is_sent_says_the_topic_the_message_and_which_zigzag() {
-        let b = request(
-            2,
-            "  Let's talk.\n ",
-            "",
-            &[("ZigZag", "0.1.11".into()), ("Cores", "8".into())],
-        );
+        let b = request(2, "  Let's talk.\n ", "", &[("ZigZag", "0.1.11".into()), ("Cores", "8".into())]);
         assert_eq!(b["system"], json!({ "ZigZag": "0.1.11", "Cores": "8" }));
         assert_eq!(b["topic"], "business");
         assert_eq!(b["message"], "Let's talk.");
         assert!(b.get("email").is_none(), "no address, none sent");
-        assert!(
-            b["app"]
-                .as_str()
-                .unwrap()
-                .starts_with(&format!("ZigZag {} on ", env!("CARGO_PKG_VERSION")))
-        );
+        assert!(b["app"].as_str().unwrap().starts_with(&format!("ZigZag {} on ", env!("CARGO_PKG_VERSION"))));
         let b = request(0, "It crashed", " me@example.com ", &[]);
-        assert_eq!(
-            (b["topic"].as_str(), b["email"].as_str()),
-            (Some("bug"), Some("me@example.com"))
-        );
+        assert_eq!((b["topic"].as_str(), b["email"].as_str()), (Some("bug"), Some("me@example.com")));
         // The topics are among the server's (src/support.ts in zigzag-server;
         // it also takes "account", which isn't offered: there's no billing).
         let keys: Vec<&str> = TOPICS.iter().map(|t| t.0).collect();
@@ -422,19 +387,11 @@ mod tests {
                 if let Some(h) = text.find("\r\n\r\n") {
                     let len = text[..h]
                         .lines()
-                        .find_map(|l| {
-                            l.to_lowercase()
-                                .strip_prefix("content-length:")
-                                .map(|v| v.trim().parse::<usize>().unwrap())
-                        })
+                        .find_map(|l| l.to_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap()))
                         .unwrap_or(0);
                     if buf.len() >= h + 4 + len {
                         let reply = "{\"sent\":true}";
-                        let _ = write!(
-                            c,
-                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
-                            reply.len()
-                        );
+                        let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
                         return String::from_utf8_lossy(&buf).into_owned();
                     }
                 }
@@ -449,22 +406,17 @@ mod tests {
             .with_size(egui::Vec2::new(1200.0, 800.0))
             .build_ui_state(|ui, s: &mut Studio| s.frame(ui), s);
         h.run_steps(2);
-        h.state_mut()
-            .run_action(crate::commands::Action::ContactSupport);
+        h.state_mut().run_action(crate::commands::Action::ContactSupport);
         h.run_steps(3);
         // Nothing to send yet.
         h.get_by_label("Send").click();
         h.run_steps(2);
-        assert!(
-            h.state().support.sending.is_none(),
-            "an empty message isn't sent"
-        );
+        assert!(h.state().support.sending.is_none(), "an empty message isn't sent");
         h.get_by_label("Message").type_text("The S fans out.");
         h.run_steps(2);
         h.get_by_label("Your email, to reply to").click();
         h.run_steps(2);
-        h.get_by_label("Your email, to reply to")
-            .type_text("me@example.com");
+        h.get_by_label("Your email, to reply to").type_text("me@example.com");
         h.run_steps(2);
         h.get_by_label("Send").click();
         h.run_steps(2);
@@ -477,23 +429,17 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(req.starts_with("POST /v1/support "), "{req}");
-        let body: serde_json::Value =
-            serde_json::from_str(&req[req.find("\r\n\r\n").unwrap() + 4..]).unwrap();
+        let body: serde_json::Value = serde_json::from_str(&req[req.find("\r\n\r\n").unwrap() + 4..]).unwrap();
         assert_eq!(body["topic"], "bug");
         assert_eq!(body["message"], "The S fans out.");
         assert_eq!(body["email"], "me@example.com");
         // About this computer, nothing about who's at it.
         let sys = body["system"].as_object().unwrap();
         assert_eq!(sys["ZigZag"], env!("CARGO_PKG_VERSION"));
-        assert!(
-            sys.contains_key("System") && sys.contains_key("Chip") && sys.contains_key("Cores")
-        );
+        assert!(sys.contains_key("System") && sys.contains_key("Chip") && sys.contains_key("Cores"));
         let all = body.to_string();
         if let Ok(user) = std::env::var("USER") {
-            assert!(
-                user.len() < 3 || !all.contains(&user),
-                "no user name: {all}"
-            );
+            assert!(user.len() < 3 || !all.contains(&user), "no user name: {all}");
         }
         assert!(h.state().support.sent);
         h.get_by_label("Thanks for writing");

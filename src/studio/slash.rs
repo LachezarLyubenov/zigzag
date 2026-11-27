@@ -289,10 +289,7 @@ impl Studio {
                         say(self, format!("Already talking to {}.", k.name()));
                     }
                     Some(k) => self.agent.set_kind(k),
-                    None => say(
-                        self,
-                        "Type /agent codex, /agent claude or /agent antigravity.".into(),
-                    ),
+                    None => say(self, "Type /agent codex, /agent claude or /agent antigravity.".into()),
                 }
             }
             "history" if arg.is_empty() => {

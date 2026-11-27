@@ -287,11 +287,7 @@ mod imp {
         fn every_command_shortcut_has_a_key_the_menu_knows() {
             for (a, label, sc) in crate::commands::all_actions() {
                 if let Some(sc) = sc.filter(|s| s.cmd) {
-                    assert!(
-                        super::accel(Some(sc)).is_some(),
-                        "{label} ({a:?}): {:?}",
-                        sc.key
-                    );
+                    assert!(super::accel(Some(sc)).is_some(), "{label} ({a:?}): {:?}", sc.key);
                 }
             }
         }

@@ -834,9 +834,7 @@ pub fn check(
                                 let pairs = satin::pairs(r, 10.0);
                                 let len = (polyline_length(&r.a) + polyline_length(&r.b)) / 20.0;
                                 let each = len / pairs.len().max(1) as f64;
-                                pairs
-                                    .into_iter()
-                                    .map(move |(a, b)| (a.dist(b) / 10.0, each))
+                                pairs.into_iter().map(move |(a, b)| (a.dist(b) / 10.0, each))
                             })
                             .collect();
                         let total: f64 = widths.iter().map(|w| w.1).sum();
@@ -1018,11 +1016,7 @@ mod tests {
             .collect();
         assert_eq!(narrow.len(), 1, "{narrow:?}");
         assert!(!narrow[0].contains("Use Run"), "{}", narrow[0]);
-        assert!(
-            narrow[0].contains("% of this satin is under 1.0 mm"),
-            "{}",
-            narrow[0]
-        );
+        assert!(narrow[0].contains("% of this satin is under 1.0 mm"), "{}", narrow[0]);
     }
 
     #[test]
@@ -1441,3 +1435,6 @@ mod tests {
         );
     }
 }
+
+
+

@@ -287,8 +287,7 @@ pub fn download(link: &Link, dir: &Path) -> Result<PathBuf, String> {
         kind_of(&bytes, &ext).map_err(|why| format!("Couldn't open the shared design: {why}."))?;
     // A stitch format with no signature to go by (DST, EXP, JEF, PEC):
     // kept only if it reads as one, so nothing else is saved under its name.
-    if !matches!(ext, "svg" | "pes")
-        && zigzag::formats::read::read_stitch_file(&bytes, ext).is_err()
+    if !matches!(ext, "svg" | "pes") && zigzag::formats::read::read_stitch_file(&bytes, ext).is_err()
     {
         return Err(format!(
             "Couldn't open the shared design: it isn't a {} file ZigZag can read.",

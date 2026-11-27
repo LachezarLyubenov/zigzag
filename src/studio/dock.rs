@@ -181,40 +181,27 @@ fn menu_toggle(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response 
     // (A menu's items fill its width; this one asks for room at the right
     // for the box, beyond its words.)
     let words = egui::WidgetText::from(label)
-        .into_galley(
-            ui,
-            Some(egui::TextWrapMode::Extend),
-            f32::INFINITY,
-            egui::TextStyle::Button,
-        )
+        .into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Button)
         .size()
         .x;
     let pad = ui.spacing().button_padding.x;
     let size = ui.spacing().icon_width;
-    let resp =
-        ui.add(egui::Button::new(label).min_size(Vec2::new(words + 2.0 * pad + 3.0 * size, 0.0)));
+    let resp = ui.add(egui::Button::new(label).min_size(Vec2::new(words + 2.0 * pad + 3.0 * size, 0.0)));
     if resp.clicked() {
         *on = !*on;
     }
     let r = Rect::from_center_size(
-        egui::pos2(resp.rect.right() - pad - size / 2.0, resp.rect.center().y),
+        egui::pos2(
+            resp.rect.right() - pad - size / 2.0,
+            resp.rect.center().y,
+        ),
         Vec2::splat(size),
     );
     let v = ui.visuals().widgets.inactive;
-    ui.painter().rect(
-        r,
-        v.corner_radius,
-        v.bg_fill,
-        v.bg_stroke,
-        egui::StrokeKind::Inside,
-    );
+    ui.painter()
+        .rect(r, v.corner_radius, v.bg_fill, v.bg_stroke, egui::StrokeKind::Inside);
     if *on {
-        icons::paint(
-            ui.painter(),
-            r.shrink(2.0),
-            Icon::Check,
-            ui.visuals().strong_text_color(),
-        );
+        icons::paint(ui.painter(), r.shrink(2.0), Icon::Check, ui.visuals().strong_text_color());
     }
     let state = *on;
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, state, label));
@@ -795,8 +782,7 @@ impl DockState {
     pub fn reset_layout(&mut self) {
         let path = self.path.take();
         let (show_palette, units) = (self.show_palette, self.units);
-        let (layers_sewing_order, agent_auto_hide) =
-            (self.layers_sewing_order, self.agent_auto_hide);
+        let (layers_sewing_order, agent_auto_hide) = (self.layers_sewing_order, self.agent_auto_hide);
         *self = DockState {
             path,
             show_palette,
@@ -832,11 +818,7 @@ impl Studio {
     /// ("Claude Code", "Codex").
     pub fn panel_name(&self, p: PanelId) -> &'static str {
         if p == PanelId::Agent {
-            if self.agent.setup_page() {
-                "Setup"
-            } else {
-                self.agent.kind.name()
-            }
+            if self.agent.setup_page() { "Setup" } else { self.agent.kind.name() }
         } else {
             p.title()
         }
@@ -1117,10 +1099,7 @@ impl Studio {
                     if ui.add(egui::Button::new("Setup").selected(setup)).clicked() {
                         // (Leaving a sign-in for Setup stops it: Setup can
                         // start another.)
-                        if matches!(
-                            self.agent.setup.step,
-                            crate::agent_setup::Step::SigningIn(_)
-                        ) {
+                        if matches!(self.agent.setup.step, crate::agent_setup::Step::SigningIn(_)) {
                             self.agent.setup.cancel();
                         }
                         self.agent.on_setup = true;
@@ -1129,10 +1108,7 @@ impl Studio {
                     ui.separator();
                     for k in AgentKind::ALL {
                         if ui
-                            .add(
-                                egui::Button::new(k.name())
-                                    .selected(!setup && self.agent.kind == k),
-                            )
+                            .add(egui::Button::new(k.name()).selected(!setup && self.agent.kind == k))
                             .clicked()
                         {
                             self.agent.set_kind(k);
@@ -1626,7 +1602,10 @@ impl Studio {
         }
         self.dock_ui.tabs = None;
         if set.is_some() && !list && !self.dock.collapsed(lead) {
-            ui.allocate_exact_size(Vec2::new(ui.available_width(), PANEL_EDGE), Sense::hover());
+            ui.allocate_exact_size(
+                Vec2::new(ui.available_width(), PANEL_EDGE),
+                Sense::hover(),
+            );
         }
         let r = Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().top());
         self.dock_ui.drawn.push((place, lead, r));
@@ -1982,8 +1961,8 @@ impl Studio {
                             // the window's top (it's placed by its bottom). (Not the Agent's: its
                             // conversation scrolls on its own.)
                             if !self.group_shown(id).contains(&PanelId::Agent) {
-                                let room =
-                                    (at.y - ctx.content_rect().top() - 24.0).max(HEADER_H + 120.0);
+                                let room = (at.y - ctx.content_rect().top() - 24.0)
+                                    .max(HEADER_H + 120.0);
                                 // (All of it, not last frame's size: see the
                                 // flyout's.)
                                 ui.set_max_height(room);
@@ -2014,18 +1993,15 @@ impl Studio {
                             frame.x_range().shrink(10.0),
                             egui::Rangef::new(frame.top() - grab, frame.top() + grab),
                         );
-                        let r = ui.interact(
-                            edge,
-                            egui::Id::unique("agent-float-height"),
-                            Sense::drag(),
-                        );
+                        let r = ui.interact(edge, egui::Id::unique("agent-float-height"), Sense::drag());
                         if r.hovered() || r.dragged() {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
                         }
                         if r.dragged() {
                             let room = (frame.bottom() - ctx.content_rect().top() - 8.0)
                                 .max(AGENT_FLOAT_MIN);
-                            self.dock.agent_float_h = (self.dock.agent_float_h - r.drag_delta().y)
+                            self.dock.agent_float_h = (self.dock.agent_float_h
+                                - r.drag_delta().y)
                                 .clamp(AGENT_FLOAT_MIN, room);
                         }
                     }
@@ -2130,8 +2106,7 @@ impl Studio {
                 continue;
             }
             let over = self.dock_ui.columns[side.side()].is_some_and(|r| {
-                r.contains(pos)
-                    || (floating && self.floating_rect(pos, d).is_some_and(|f| f.intersects(r)))
+                r.contains(pos) || (floating && self.floating_rect(pos, d).is_some_and(|f| f.intersects(r)))
             });
             if over {
                 let before = self
@@ -2207,8 +2182,9 @@ impl Studio {
                         || panel.is_some_and(|r| r.right() > window.right())
                 }
             };
-            let inside = self.dock_ui.columns[side.side()]
-                .is_some_and(|r| r.contains(pos) || panel.is_some_and(|f| f.intersects(r)));
+            let inside = self.dock_ui.columns[side.side()].is_some_and(|r| {
+                r.contains(pos) || panel.is_some_and(|f| f.intersects(r))
+            });
             let k = side.side();
             self.dock_ui.offered[k] = at_edge || (self.dock_ui.offered[k] && inside);
         }
@@ -3131,9 +3107,11 @@ impl Studio {
                 if regroup {
                     if self.drop_layers(&moving, d.before, d.group.as_deref()) {
                         // (Dropped among a group's layers, they show there.)
-                        if let (Some(g), Some(&i), None) =
-                            (d.group.as_deref(), self.uid_indices(&uids).first(), d.onto)
-                            && !self.run_open(g, i)
+                        if let (Some(g), Some(&i), None) = (
+                            d.group.as_deref(),
+                            self.uid_indices(&uids).first(),
+                            d.onto,
+                        ) && !self.run_open(g, i)
                         {
                             self.toggle_run(g, i);
                         }
@@ -5298,16 +5276,8 @@ mod tests {
         let again =
             zigzag::document::Document::from_svg(&s.doc.to_svg().unwrap(), "t", None).unwrap();
         assert_eq!(
-            again
-                .shapes
-                .iter()
-                .map(|x| x.groups.clone())
-                .collect::<Vec<_>>(),
-            s.doc
-                .shapes
-                .iter()
-                .map(|x| x.groups.clone())
-                .collect::<Vec<_>>()
+            again.shapes.iter().map(|x| x.groups.clone()).collect::<Vec<_>>(),
+            s.doc.shapes.iter().map(|x| x.groups.clone()).collect::<Vec<_>>()
         );
     }
 
@@ -5350,10 +5320,7 @@ mod tests {
         drag(&mut h, from.center(), onto.center());
         assert_eq!(h.state().shown_group(at(&h, "e")).as_deref(), Some("set"));
         assert_eq!(h.state().group_members("set").len(), 3);
-        assert!(
-            h.query_by_label("e").is_none(),
-            "in the group, which is shut"
-        );
+        assert!(h.query_by_label("e").is_none(), "in the group, which is shut");
         // Open, and one of its layers dragged up beside the layer above
         // it, which is in no group: out of it.
         h.state_mut().toggle_run("set", 0);
@@ -5862,33 +5829,21 @@ mod tests {
         let canvas = h.state().canvas_rect;
         let gap = theme::space::M;
         // (The frame reaches a little past the panel's own rect.)
-        assert!(
-            (panel.left() - (canvas.left() + gap)).abs() < 4.0,
-            "{panel:?} {canvas:?}"
-        );
-        assert!(
-            (panel.bottom() - (canvas.bottom() - gap)).abs() < 4.0,
-            "{panel:?} {canvas:?}"
-        );
+        assert!((panel.left() - (canvas.left() + gap)).abs() < 4.0, "{panel:?} {canvas:?}");
+        assert!((panel.bottom() - (canvas.bottom() - gap)).abs() < 4.0, "{panel:?} {canvas:?}");
         // Moved, it stays where it was put.
         let from = h.get_by_label("Agent panel").rect().left_top() + Vec2::new(120.0, 12.0);
         drag(&mut h, from, from + Vec2::new(200.0, -100.0));
         assert!(h.state().dock.float_at[PanelId::Agent.index()].is_finite());
         assert_eq!(h.state().dock.place_of(PanelId::Agent), Place::Float);
         let moved = whole(&h);
-        assert!(
-            (moved.left() - (panel.left() + 200.0)).abs() < 4.0,
-            "{moved:?}"
-        );
+        assert!((moved.left() - (panel.left() + 200.0)).abs() < 4.0, "{moved:?}");
         // Collapsed, it shrinks down to its header: its bottom stays put.
         h.state_mut().dock.collapsed[PanelId::Agent.index()] = true;
         h.run_steps(3);
         let collapsed = whole(&h);
         assert!(collapsed.height() < 60.0, "{collapsed:?}");
-        assert!(
-            (collapsed.bottom() - moved.bottom()).abs() < 4.0,
-            "{collapsed:?} {moved:?}"
-        );
+        assert!((collapsed.bottom() - moved.bottom()).abs() < 4.0, "{collapsed:?} {moved:?}");
         // Its top edge drags it taller; its bottom stays put.
         h.state_mut().dock.collapsed[PanelId::Agent.index()] = false;
         h.run_steps(3);
@@ -5896,19 +5851,9 @@ mod tests {
         let edge = Pos2::new(before.center().x, before.top() + 1.0);
         drag(&mut h, edge, edge - Vec2::new(0.0, 100.0));
         let taller = whole(&h);
-        assert!(
-            (taller.height() - before.height() - 100.0).abs() < 6.0,
-            "{before:?} {taller:?}"
-        );
-        assert!(
-            (taller.bottom() - before.bottom()).abs() < 2.0,
-            "{before:?} {taller:?}"
-        );
-        assert_eq!(
-            h.state().dock.place_of(PanelId::Agent),
-            Place::Float,
-            "not moved"
-        );
+        assert!((taller.height() - before.height() - 100.0).abs() < 6.0, "{before:?} {taller:?}");
+        assert!((taller.bottom() - before.bottom()).abs() < 2.0, "{before:?} {taller:?}");
+        assert_eq!(h.state().dock.place_of(PanelId::Agent), Place::Float, "not moved");
         // Dragged down low and expanded: it stops at the canvas's bottom,
         // not over the bar under it.
         let from = h.get_by_label("Agent panel").rect().left_top() + Vec2::new(120.0, 12.0);
@@ -5916,10 +5861,7 @@ mod tests {
         h.state_mut().dock.collapsed[PanelId::Agent.index()] = false;
         h.run_steps(3);
         let low = whole(&h);
-        assert!(
-            low.bottom() <= h.state().canvas_rect.bottom() + 1.0,
-            "{low:?}"
-        );
+        assert!(low.bottom() <= h.state().canvas_rect.bottom() + 1.0, "{low:?}");
     }
 
     #[test]
@@ -5927,18 +5869,10 @@ mod tests {
         let mut h = harness();
         h.state_mut().dock.hidden[PanelId::Agent.index()] = false;
         h.run_steps(2);
-        assert!(
-            h.query_by_label("Show or Hide Layers").is_some(),
-            "the Agent's docked"
-        );
-        h.state_mut()
-            .dock
-            .move_panel(PanelId::Agent, Place::Float, None);
+        assert!(h.query_by_label("Show or Hide Layers").is_some(), "the Agent's docked");
+        h.state_mut().dock.move_panel(PanelId::Agent, Place::Float, None);
         h.run_steps(2);
-        assert!(
-            h.query_by_label("Show or Hide Layers").is_none(),
-            "floating: nothing to show"
-        );
+        assert!(h.query_by_label("Show or Hide Layers").is_none(), "floating: nothing to show");
     }
 
     #[test]
@@ -5957,11 +5891,7 @@ mod tests {
         let from = grab(&h);
         let near = Pos2::new(crate::chrome::TOOLS_W + 150.0, from.y);
         drag(&mut h, from, near);
-        assert_eq!(
-            h.state().dock.place_of(PanelId::Agent),
-            Place::Float,
-            "not docked"
-        );
+        assert_eq!(h.state().dock.place_of(PanelId::Agent), Place::Float, "not docked");
         assert!(!h.state().dock_shown(Place::Left));
         // Over the right dock, which has panels: still floating.
         // Over the right dock, its right edge just inside the window.
@@ -5972,19 +5902,11 @@ mod tests {
         let header = h.get_by_label("Document panel").rect();
         let to = Pos2::new(window - 10.0 - w + 120.0, header.bottom() + 120.0);
         drag(&mut h, from, to);
-        assert_eq!(
-            h.state().dock.place_of(PanelId::Agent),
-            Place::Float,
-            "not docked right"
-        );
+        assert_eq!(h.state().dock.place_of(PanelId::Agent), Place::Float, "not docked right");
         // Past the window's right side: that dock is offered.
         let from = grab(&h);
         drag(&mut h, from, to + Vec2::new(60.0, 0.0));
-        assert_eq!(
-            h.state().dock.place_of(PanelId::Agent),
-            Place::Right,
-            "docked right"
-        );
+        assert_eq!(h.state().dock.place_of(PanelId::Agent), Place::Right, "docked right");
         // Back out to float, for the left side.
         let from = grab(&h);
         let canvas = h.state().canvas_rect.center();
@@ -5995,11 +5917,7 @@ mod tests {
         let from = grab(&h);
         let over = Pos2::new(crate::chrome::TOOLS_W + 120.0 - 20.0, 300.0);
         drag(&mut h, from, over);
-        assert_eq!(
-            h.state().dock.place_of(PanelId::Agent),
-            Place::Left,
-            "docked"
-        );
+        assert_eq!(h.state().dock.place_of(PanelId::Agent), Place::Left, "docked");
     }
 
     #[test]
@@ -6138,11 +6056,7 @@ mod tests {
             Pos2::new(r.center().x, r.bottom() - 2.0)
         };
         let (layers, stitch) = (edge(&h, "Layers"), edge(&h, "Stitch"));
-        assert_eq!(
-            h.state().dock.heights,
-            [None; N],
-            "as tall as what's in them"
-        );
+        assert_eq!(h.state().dock.heights, [None; N], "as tall as what's in them");
         // The Layers list, dragged taller: the panels below move down.
         drag(&mut h, layers, layers + Vec2::new(0.0, 80.0));
         assert!((edge(&h, "Layers").y - layers.y - 80.0).abs() < 1.5);
@@ -6280,24 +6194,13 @@ mod tests {
         let k = PanelId::Stitch.index();
         let all = h.state().dock_ui.natural[k];
         let held = h.state().dock_ui.stitch_fill_h.expect("measured");
-        assert!(
-            all + PANEL_EDGE <= held && held < all + PANEL_EDGE + 2.5,
-            "{all} in {held}"
-        );
+        assert!(all + PANEL_EDGE <= held && held < all + PANEL_EDGE + 2.5, "{all} in {held}");
         let (stitch, under) = (foot(&h, "Stitch"), foot(&h, "Transform"));
         for i in 0..h.state().doc.shapes.len() {
             h.state_mut().select_index(Some(i));
             h.run_steps(4);
-            assert!(
-                (foot(&h, "Stitch") - stitch).abs() < 0.5,
-                "layer {i}: {} was {stitch}",
-                foot(&h, "Stitch")
-            );
-            assert!(
-                (foot(&h, "Transform") - under).abs() < 0.5,
-                "layer {i}: {} was {under}",
-                foot(&h, "Transform")
-            );
+            assert!((foot(&h, "Stitch") - stitch).abs() < 0.5, "layer {i}: {} was {stitch}", foot(&h, "Stitch"));
+            assert!((foot(&h, "Transform") - under).abs() < 0.5, "layer {i}: {} was {under}", foot(&h, "Transform"));
         }
         // The height it's given is the one it keeps, for every layer.
         // (Given here, not dragged: a drag near all of what's in it for
@@ -6306,10 +6209,7 @@ mod tests {
         for i in 0..h.state().doc.shapes.len() {
             h.state_mut().select_index(Some(i));
             h.run_steps(4);
-            assert!(
-                (foot(&h, "Stitch") - (stitch - 100.0)).abs() < 0.5,
-                "layer {i}"
-            );
+            assert!((foot(&h, "Stitch") - (stitch - 100.0)).abs() < 0.5, "layer {i}");
         }
         // A double click on its edge: the height it began with.
         h.state_mut().dock.heights[PanelId::Stitch.index()] = None;
@@ -6775,11 +6675,7 @@ mod tests {
                 crate::mcp::start(0, crate::tools::tool_specs(), String::new(), || {}).unwrap(),
             );
             s.agent.kind = AgentKind::Claude;
-            s.agent.found = [
-                Some(Some(fake.clone())),
-                Some(Some(fake.clone())),
-                Some(Some(fake.clone())),
-            ];
+            s.agent.found = [Some(Some(fake.clone())), Some(Some(fake.clone())), Some(Some(fake.clone()))];
             s.agent.prompt = "half a thought".into();
             s.set_selection(&[]);
             // A note pinned on the canvas, not yet sent.
@@ -6838,12 +6734,7 @@ fn motif_rows(fm: &mut Form, pr: &mut Params, pattern: bool) {
         let (r, _) = ui.allocate_exact_size(Vec2::new(120.0, 48.0), Sense::hover());
         let p = ui.painter_at(r);
         let pal = pal_ui(ui);
-        p.rect_stroke(
-            r,
-            3.0,
-            Stroke::new(1.0, pal.separator),
-            egui::StrokeKind::Inside,
-        );
+        p.rect_stroke(r, 3.0, Stroke::new(1.0, pal.separator), egui::StrokeKind::Inside);
         let k = r.height() as f64 / (m.h.max(m.w) * 2.0);
         let s = Stroke::new(1.2, pal.text);
         for j in -1..4 {
@@ -6882,10 +6773,7 @@ fn motif_rows(fm: &mut Form, pr: &mut Params, pattern: bool) {
     }
     // Size: the motif's longer side, scaled with its tile.
     let lines = pr.motif.clone().unwrap_or_default();
-    let (mut lo, mut hi) = (
-        (f64::INFINITY, f64::INFINITY),
-        (f64::NEG_INFINITY, f64::NEG_INFINITY),
-    );
+    let (mut lo, mut hi) = ((f64::INFINITY, f64::INFINITY), (f64::NEG_INFINITY, f64::NEG_INFINITY));
     for &(x, y) in lines.iter().flatten() {
         lo = (lo.0.min(x), lo.1.min(y));
         hi = (hi.0.max(x), hi.1.max(y));

@@ -2,12 +2,12 @@
 //! changes and trims) or once each by color (edit one and every object in
 //! that thread follows), and real thread charts to pick from.
 
+pub use zigzag::formats::charts::brother_number;
+use zigzag::formats::charts::BROTHER_NUMBERS;
 use crate::app::Studio;
 use crate::theme::{caption, pal_ui};
 use crate::widgets::fmt_int;
 use eframe::egui::{self, Color32, Sense, Stroke, Vec2};
-use zigzag::formats::charts::BROTHER_NUMBERS;
-pub use zigzag::formats::charts::brother_number;
 use zigzag::formats::jef_data::JEF_PALETTE;
 use zigzag::formats::pec_data::PEC_PALETTE;
 use zigzag::params::Kind;
@@ -35,6 +35,7 @@ pub fn chart(b: Brand) -> Vec<([u8; 3], &'static str, Option<&'static str>)> {
             .collect(),
     }
 }
+
 
 /// Brother Embroidery thread names by number, as Brother prints them
 /// (Brother's "Thread Color List (BROTHER EMBROIDERY)" for Artspira).

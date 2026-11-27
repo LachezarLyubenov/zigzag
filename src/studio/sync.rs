@@ -449,10 +449,7 @@ impl Studio {
         // then anyway).
         let saves = SAVES.load(std::sync::atomic::Ordering::Relaxed);
         if self.sync.looked_at == Some(saves)
-            && self
-                .sync
-                .last_full
-                .is_some_and(|t| t.elapsed() < LOOK_ANYWAY)
+            && self.sync.last_full.is_some_and(|t| t.elapsed() < LOOK_ANYWAY)
         {
             return;
         }

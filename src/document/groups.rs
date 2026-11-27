@@ -203,7 +203,10 @@ impl Document {
                     }
                 }
                 let w = affine_mul(back, from[uid]);
-                let same = w.iter().zip(IDENTITY).all(|(a, b)| (a - b).abs() < 1e-9);
+                let same = w
+                    .iter()
+                    .zip(IDENTITY)
+                    .all(|(a, b)| (a - b).abs() < 1e-9);
                 match u.attributes().find(|a| a.name() == "transform") {
                     _ if same => {}
                     Some(a) => {
@@ -565,8 +568,7 @@ mod tests {
             };
             let all: Vec<usize> = (0..n).collect();
             // Every object out of its group.
-            d.ungroup(&all)
-                .unwrap_or_else(|e| panic!("{name}: ungroup: {e}"));
+            d.ungroup(&all).unwrap_or_else(|e| panic!("{name}: ungroup: {e}"));
             same(&seen(&d), &was, true, "ungrouped");
             // Every other one grouped; then the rest put into that group.
             let half: Vec<usize> = (0..d.shapes.len()).step_by(2).collect();
@@ -634,10 +636,7 @@ mod tests {
         assert_eq!(groups(&d, "b"), Vec::<String>::new());
         assert_eq!(look(&d), was);
         assert!(!d.to_svg().unwrap().contains("id=\"set\""));
-        assert!(
-            d.regroup(&at(&d, "a"), Some("set")).is_err(),
-            "no such group"
-        );
+        assert!(d.regroup(&at(&d, "a"), Some("set")).is_err(), "no such group");
         // Nothing in a group: nothing comes out.
         assert_eq!(d.ungroup(&at(&d, "e")).unwrap(), 0);
         assert_eq!(look(&reopened(&d)), was);

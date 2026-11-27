@@ -1442,7 +1442,10 @@ impl Studio {
             if let Some((w, h)) = p.tile {
                 settings.insert("tile_mm".into(), json!([w, h]));
             }
-            settings.insert("layout".into(), json!(p.layout.unwrap_or_default().name()));
+            settings.insert(
+                "layout".into(),
+                json!(p.layout.unwrap_or_default().name()),
+            );
             let problems = zigzag::design::shape_motif(p)
                 .map(|m| {
                     zigzag::stitch::motif::problems(
@@ -1636,8 +1639,7 @@ impl Studio {
             .filter_map(|u| self.doc.shapes.iter().position(|s| s.uid == *u))
             .collect();
         self.set_selection(&now);
-        self.status =
-            "The drawing is the motif now: set its size and layout in the Stitch panel.".into();
+        self.status = "The drawing is the motif now: set its size and layout in the Stitch panel.".into();
     }
 
     /// Object › Route Thread Along Path: the selected line becomes the way
@@ -3867,9 +3869,7 @@ impl Studio {
                 // name of an object whose path is the motif.
                 let d = v.as_str().map(str::trim).filter(|d| {
                     d.starts_with(['M', 'm'])
-                        && d[1..]
-                            .trim_start()
-                            .starts_with(|c: char| c.is_ascii_digit() || c == '-' || c == '.')
+                        && d[1..].trim_start().starts_with(|c: char| c.is_ascii_digit() || c == '-' || c == '.')
                 });
                 let (mut lines, what) = match d {
                     Some(d) => {
@@ -3881,11 +3881,7 @@ impl Studio {
                                 for (a, b) in sp.segments() {
                                     let pts = zigzag::bezier::sample(&sp.cubic(a, b), 12);
                                     let skip = usize::from(!l.is_empty());
-                                    l.extend(
-                                        pts.into_iter()
-                                            .skip(skip)
-                                            .map(|q| P::new(q.x * 10.0, q.y * 10.0)),
-                                    );
+                                    l.extend(pts.into_iter().skip(skip).map(|q| P::new(q.x * 10.0, q.y * 10.0)));
                                 }
                                 (l, false)
                             })
@@ -3895,10 +3891,7 @@ impl Studio {
                             return Err("motif path data draws no lines".into());
                         }
                         let g = zigzag::svg::Geometry::Stroke { lines, width: 0.0 };
-                        (
-                            zigzag::design::motif_lines(&g),
-                            "The motif path".to_string(),
-                        )
+                        (zigzag::design::motif_lines(&g), "The motif path".to_string())
                     }
                     None => {
                         let j = self.resolve(Some(v))?;
@@ -3931,9 +3924,7 @@ impl Studio {
                     return Err(format!("{what} has no lines to make a motif of"));
                 }
                 if lines.iter().map(Vec::len).sum::<usize>() > 400 {
-                    return Err(format!(
-                        "{what} has more than 400 points: simplify it first"
-                    ));
+                    return Err(format!("{what} has more than 400 points: simplify it first"));
                 }
                 p.motif = Some(lines);
             }
@@ -4204,7 +4195,9 @@ impl Studio {
                 ids.push(g);
             }
         }
-        let is = |g: &&String| *g == name || self.group_label(g).eq_ignore_ascii_case(name.trim());
+        let is = |g: &&String| {
+            *g == name || self.group_label(g).eq_ignore_ascii_case(name.trim())
+        };
         let found: Vec<&String> = ids.iter().filter(is).collect();
         match found.as_slice() {
             [g] => Ok((*g).clone()),
@@ -4222,10 +4215,7 @@ impl Studio {
             many => Err(format!(
                 "{} groups are called '{name}': name the one by its id ({})",
                 many.len(),
-                many.iter()
-                    .map(|g| g.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                many.iter().map(|g| g.as_str()).collect::<Vec<_>>().join(", ")
             )),
         }
     }
@@ -4685,14 +4675,8 @@ impl Studio {
         let what_ifs = self.trim_what_ifs(trims);
         let (stitch_types, fill_angles) = self.stitch_suggestions();
         let (underlay_off, too_open, same_direction, common_angle) = self.sewing_basics();
-        let (
-            outline_only,
-            border,
-            small_lettering,
-            underlay_mismatch,
-            lines_on_ground,
-            stray_loops,
-        ) = self.finishing_checks();
+        let (outline_only, border, small_lettering, underlay_mismatch, lines_on_ground, stray_loops) =
+            self.finishing_checks();
         let count = |l: Level| self.issues.iter().filter(|x| x.level == l).count();
         // Everything the Issues button counts, notes too (holes, piled
         // thread, covered objects are notes): the person sees them all.
@@ -4707,11 +4691,7 @@ impl Studio {
         let mut findings: Vec<String> = Vec::new();
         // (The trim settings the agent turned on itself; the rest are the
         // person's, and stay as they are.)
-        let mine = |k: &str| {
-            self.agent_set
-                .get(&self.session.rec)
-                .is_some_and(|s| s.contains(k))
-        };
+        let mine = |k: &str| self.agent_set.get(&self.session.rec).is_some_and(|s| s.contains(k));
         if !underlay_off.is_empty() {
             findings.push(format!(
                 "{} object(s) sew with no underlay where they need it (underlay_off). Underlay holds the cloth still and lifts the top stitches: without it a fill sinks, puckers the cloth and shows it between its rows, and a wide satin's edges go ragged. Put it back (set_object with each one's fix); turn underlay off only on a fleck too small for it.",
@@ -5206,13 +5186,15 @@ impl Studio {
             // (A narrow average isn't enough: a lobed flower or leaf has a
             // long outline for its area too. A band is gone once shrunk by
             // a little over half its width; a broad shape keeps a core.)
-            let band = (1.0..=4.0).contains(&width) && long >= 4.0 * width && {
-                let core: f64 = zigzag::boolean::offset(rings, *rule, -0.6 * width * 10.0)
-                    .iter()
-                    .map(|r| zigzag::boolean::ring_area(r))
-                    .sum();
-                core.abs() < 0.05 * area
-            };
+            let band = (1.0..=4.0).contains(&width)
+                && long >= 4.0 * width
+                && {
+                    let core: f64 = zigzag::boolean::offset(rings, *rule, -0.6 * width * 10.0)
+                        .iter()
+                        .map(|r| zigzag::boolean::ring_area(r))
+                        .sum();
+                    core.abs() < 0.05 * area
+                };
             match kind {
                 // (A band: no wider than a satin sews well, and long for
                 // its width; not a broad piece with a long outline.)
@@ -5302,14 +5284,7 @@ impl Studio {
     /// under what needs it, rows close enough to cover the cloth, and fills
     /// that don't all pull the same way. (underlay_off, too_open,
     /// same_direction, and the angle most fills share when most do.)
-    fn sewing_basics(
-        &self,
-    ) -> (
-        Vec<Value>,
-        Vec<Value>,
-        Vec<Value>,
-        Option<(f64, usize, usize)>,
-    ) {
+    fn sewing_basics(&self) -> (Vec<Value>, Vec<Value>, Vec<Value>, Option<(f64, usize, usize)>) {
         let shapes = &self.doc.shapes;
         let f = self.doc.settings.fabric();
         let d = &self.design;
@@ -5341,10 +5316,7 @@ impl Studio {
                 .filter(|&j| {
                     j != i && place[j] < place[i] && {
                         let u = bounds[j];
-                        u.min.x <= b.min.x
-                            && u.min.y <= b.min.y
-                            && u.max.x >= b.max.x
-                            && u.max.y >= b.max.y
+                        u.min.x <= b.min.x && u.min.y <= b.min.y && u.max.x >= b.max.x && u.max.y >= b.max.y
                     }
                 })
                 .max_by_key(|&j| place[j])
@@ -5374,9 +5346,7 @@ impl Studio {
                     let (s_now, s_std) = (p.fill_spacing(&f), f.fill_spacing);
                     // (Lighter only where the cloth between its rows is close
                     // to its thread: navy rows on cream read as stripes.)
-                    let blends =
-                        zigzag::formats::perceptual_distance(s.color, self.doc.settings.cloth)
-                            < 20.0;
+                    let blends = zigzag::formats::perceptual_distance(s.color, self.doc.settings.cloth) < 20.0;
                     let light = if on[i] >= 3 && blends { 2.0 } else { 1.5 };
                     if s_now > s_std * light {
                         too_open.push(json!({
@@ -5425,11 +5395,7 @@ impl Studio {
                         .map(|(a, _)| a),
                     _ => None,
                 };
-                let turn = if same_direction.len() % 2 == 0 {
-                    45.0
-                } else {
-                    -45.0
-                };
+                let turn = if same_direction.len() % 2 == 0 { 45.0 } else { -45.0 };
                 let suggest = along.unwrap_or(angle(j) + turn);
                 same_direction.push(json!({
                     "object": name(i), "angle_now": angle(i).round(), "sits_on": name(j), "its_angle": angle(j).round(),
@@ -5445,10 +5411,7 @@ impl Studio {
                 .iter()
                 .map(|&i| {
                     let a = angle(i);
-                    (
-                        a,
-                        fills.iter().filter(|&&j| apart(a, angle(j)) < 10.0).count(),
-                    )
+                    (a, fills.iter().filter(|&&j| apart(a, angle(j)) < 10.0).count())
                 })
                 .max_by_key(|x| x.1);
             if let Some((a, n)) = best
@@ -5468,16 +5431,7 @@ impl Studio {
     /// last (or is too narrow to hold the edge), lettering too small to
     /// read in thread, and satin underlay set by hand that doesn't suit
     /// the column's width.
-    fn finishing_checks(
-        &self,
-    ) -> (
-        Vec<Value>,
-        Option<Value>,
-        Vec<Value>,
-        Vec<Value>,
-        Vec<Value>,
-        Vec<Value>,
-    ) {
+    fn finishing_checks(&self) -> (Vec<Value>, Option<Value>, Vec<Value>, Vec<Value>, Vec<Value>, Vec<Value>) {
         let shapes = &self.doc.shapes;
         let d = &self.design;
         let f = self.doc.settings.fabric();
@@ -5496,12 +5450,8 @@ impl Studio {
         };
         // Sewn only round its edge.
         let edge_only = |i: usize| match &shapes[i].geometry {
-            Geometry::Fill { .. } => {
-                kind(i) == Kind::Run || (kind(i) == Kind::Satin && shapes[i].params.is_border())
-            }
-            Geometry::Stroke { lines, .. } => {
-                !shapes[i].outline && lines.iter().any(|(_, closed)| *closed)
-            }
+            Geometry::Fill { .. } => kind(i) == Kind::Run || (kind(i) == Kind::Satin && shapes[i].params.is_border()),
+            Geometry::Stroke { lines, .. } => !shapes[i].outline && lines.iter().any(|(_, closed)| *closed),
         };
 
         let mut outline_only = Vec::new();
@@ -5566,11 +5516,7 @@ impl Studio {
             });
 
         // Lettering: its tallest letter, against what reads in thread.
-        let least = if self.doc.settings.hat_order {
-            6.5
-        } else {
-            5.0
-        };
+        let least = if self.doc.settings.hat_order { 6.5 } else { 5.0 };
         let mut small_lettering = Vec::new();
         for &i in live.iter().filter(|&&i| text(i)) {
             let Geometry::Fill { rings, rule } = &shapes[i].geometry else {
@@ -5580,9 +5526,7 @@ impl Studio {
                 .iter()
                 .filter_map(|c| c.first())
                 .map(|r| {
-                    let (lo, hi) = r.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| {
-                        (lo.min(p.y), hi.max(p.y))
-                    });
+                    let (lo, hi) = r.iter().fold((f64::MAX, f64::MIN), |(lo, hi), p| (lo.min(p.y), hi.max(p.y)));
                     (hi - lo) / 10.0
                 })
                 .fold(0.0, f64::max);
@@ -5634,11 +5578,7 @@ impl Studio {
             .filter(|&g| {
                 solid(g)
                     && kind(g) == Kind::Fill
-                    && live
-                        .iter()
-                        .filter(|&&i| i != g && solid(i) && place[g] < place[i] && holds(g, i))
-                        .count()
-                        >= 3
+                    && live.iter().filter(|&&i| i != g && solid(i) && place[g] < place[i] && holds(g, i)).count() >= 3
             })
             .collect();
         let inside = |j: usize, p: P| match &shapes[j].geometry {
@@ -5648,16 +5588,13 @@ impl Studio {
         // The lines a running stitch follows.
         let run_lines = |i: usize| -> Vec<Vec<P>> {
             match &shapes[i].geometry {
-                Geometry::Fill { rings, .. } => rings
-                    .iter()
-                    .map(|r| {
-                        let mut r = r.clone();
-                        if let Some(&first) = r.first() {
-                            r.push(first);
-                        }
-                        r
-                    })
-                    .collect(),
+                Geometry::Fill { rings, .. } => rings.iter().map(|r| {
+                    let mut r = r.clone();
+                    if let Some(&first) = r.first() {
+                        r.push(first);
+                    }
+                    r
+                }).collect(),
                 Geometry::Stroke { lines, .. } => lines.iter().map(|(l, _)| l.clone()).collect(),
             }
         };
@@ -5666,37 +5603,21 @@ impl Studio {
                 && !text(i)
                 && match &shapes[i].geometry {
                     Geometry::Fill { .. } => kind(i) == Kind::Run,
-                    Geometry::Stroke { .. } => {
-                        matches!(kind(i), Kind::Run) || shapes[i].params.kind.is_none()
-                    }
+                    Geometry::Stroke { .. } => matches!(kind(i), Kind::Run) || shapes[i].params.kind.is_none(),
                 }
         };
-        let flagged: Vec<String> = outline_only
-            .iter()
-            .filter_map(|x| x["object"].as_str().map(str::to_string))
-            .collect();
+        let flagged: Vec<String> = outline_only.iter().filter_map(|x| x["object"].as_str().map(str::to_string)).collect();
 
         // Lines sewn across a ground, over nothing else: what's not part of
         // the picture there is clutter on the background.
         let mut lines_on_ground = Vec::new();
         if !grounds.is_empty() {
-            for &i in live
-                .iter()
-                .filter(|&&i| is_run(i) && !flagged.contains(&name(i)))
-            {
+            for &i in live.iter().filter(|&&i| is_run(i) && !flagged.contains(&name(i))) {
                 let pts: Vec<P> = run_lines(i)
                     .iter()
-                    .flat_map(|l| {
-                        zigzag::geom::sample_by_arclength(l, 10.0)
-                            .into_iter()
-                            .map(|(p, _)| p)
-                    })
+                    .flat_map(|l| zigzag::geom::sample_by_arclength(l, 10.0).into_iter().map(|(p, _)| p))
                     .collect();
-                let length = run_lines(i)
-                    .iter()
-                    .map(|l| zigzag::geom::polyline_length(l))
-                    .sum::<f64>()
-                    / 10.0;
+                let length = run_lines(i).iter().map(|l| zigzag::geom::polyline_length(l)).sum::<f64>() / 10.0;
                 if pts.len() < 4 || length < 10.0 {
                     continue;
                 }
@@ -5704,9 +5625,7 @@ impl Studio {
                     .iter()
                     .filter(|&&p| {
                         grounds.iter().any(|&g| g != i && inside(g, p))
-                            && !live.iter().any(|&j| {
-                                j != i && !grounds.contains(&j) && solid(j) && inside(j, p)
-                            })
+                            && !live.iter().any(|&j| j != i && !grounds.contains(&j) && solid(j) && inside(j, p))
                     })
                     .count();
                 if bare * 2 >= pts.len() {
@@ -5723,10 +5642,7 @@ impl Studio {
         // another color: what tracing leaves behind (a speck, a stray
         // highlight), sewn as a little loop of running stitch.
         let mut stray_loops = Vec::new();
-        for &i in live
-            .iter()
-            .filter(|&&i| matches!(shapes[i].geometry, Geometry::Fill { .. }) && is_run(i))
-        {
+        for &i in live.iter().filter(|&&i| matches!(shapes[i].geometry, Geometry::Fill { .. }) && is_run(i)) {
             let b = bounds[i];
             let big = b.width().max(b.height()) / 10.0;
             if big >= 8.0 {
@@ -5735,9 +5651,7 @@ impl Studio {
             let c = P::new((b.min.x + b.max.x) / 2.0, (b.min.y + b.max.y) / 2.0);
             // On another color's shape, or in a hole the trace left in one
             // (its outline all round it).
-            let other = |j: usize| {
-                j != i && solid(j) && !grounds.contains(&j) && shapes[j].color != shapes[i].color
-            };
+            let other = |j: usize| j != i && solid(j) && !grounds.contains(&j) && shapes[j].color != shapes[i].color;
             let on = live
                 .iter()
                 .copied()
@@ -5751,14 +5665,7 @@ impl Studio {
             }
         }
         stray_loops.truncate(20);
-        (
-            outline_only,
-            border,
-            small_lettering,
-            underlay_mismatch,
-            lines_on_ground,
-            stray_loops,
-        )
+        (outline_only, border, small_lettering, underlay_mismatch, lines_on_ground, stray_loops)
     }
 
     /// The gaps sewn across (the document's Connect) whose thread shows on
@@ -5779,10 +5686,7 @@ impl Studio {
             .filter(|&i| {
                 d.per_shape.get(i).copied().unwrap_or(0) > 0
                     && matches!(shapes[i].geometry, Geometry::Fill { .. })
-                    && !matches!(
-                        shapes[i].params.kind.unwrap_or(Kind::Fill),
-                        Kind::Run | Kind::Skip | Kind::Manual
-                    )
+                    && !matches!(shapes[i].params.kind.unwrap_or(Kind::Fill), Kind::Run | Kind::Skip | Kind::Manual)
                     && !shapes[i].params.is_border()
             })
             .collect();
@@ -5817,10 +5721,7 @@ impl Studio {
             let showing = (0..n)
                 .filter(|&k| {
                     let q = a.lerp(b, (k as f64 + 0.5) / n as f64);
-                    if covers
-                        .iter()
-                        .any(|&j| place[j] > at && place[j] != usize::MAX && inside(j, q))
-                    {
+                    if covers.iter().any(|&j| place[j] > at && place[j] != usize::MAX && inside(j, q)) {
                         return false;
                     }
                     let under = covers
@@ -6257,25 +6158,16 @@ mod tests {
         // And the hint for a miss names a reference that works.
         let two = [json!({ "ok": true, "added": ["a", "b"] })];
         let e = resolve_refs(&json!("$0.name"), &two).unwrap_err();
-        assert!(
-            e.contains("\"$0.added.0\"") && !e.contains("added.0.name"),
-            "{e}"
-        );
+        assert!(e.contains("\"$0.added.0\"") && !e.contains("added.0.name"), "{e}");
     }
 
     #[test]
     fn a_missing_name_lists_a_dozen_objects_not_hundreds() {
         let few: Vec<String> = ["Face", "Mouth"].map(String::from).to_vec();
-        assert_eq!(
-            no_object_named("Hat", &few),
-            "no object named 'Hat'. Objects: Face, Mouth"
-        );
+        assert_eq!(no_object_named("Hat", &few), "no object named 'Hat'. Objects: Face, Mouth");
         let many: Vec<String> = (0..80).map(|i| format!("trace {i}")).collect();
         let why = no_object_named("Illustrated blue ground", &many);
-        assert!(
-            why.contains("trace 11, and 68 more (get_design lists them all)"),
-            "{why}"
-        );
+        assert!(why.contains("trace 11, and 68 more (get_design lists them all)"), "{why}");
         assert!(!why.contains("trace 12"), "{why}");
     }
     use crate::app::Studio;
@@ -6713,11 +6605,7 @@ mod tests {
         let mut s = Studio::with_file(None, None);
         ok(s.run_tool("add_svg", &json!({"svg": BADGE, "replace": true})));
         for on in [json!(true), json!(false), Value::Null] {
-            let expected = if on == json!(false) {
-                Value::Null
-            } else {
-                on.clone()
-            };
+            let expected = if on == json!(false) { Value::Null } else { on.clone() };
             let r = ok(s.run_tool("set_object", &json!({"object": "bar", "trim_before": on})));
             assert_eq!(r["settings"]["trim_before"], expected);
             let r = ok(s.run_tool("get_design", &json!({})));
@@ -6762,42 +6650,23 @@ mod tests {
         assert_eq!(group(&mut s, "wave one"), Value::Null);
         // A group is of things that belong together, and says what it is.
         let waves = json!(["wave one", "wave two"]);
-        assert!(
-            !run(&mut s, "group_objects", json!({"objects": waves})),
-            "no name"
-        );
-        assert!(!run(
-            &mut s,
-            "group_objects",
-            json!({"objects": ["sun"], "name": "sun"})
-        ));
+        assert!(!run(&mut s, "group_objects", json!({"objects": waves})), "no name");
+        assert!(!run(&mut s, "group_objects", json!({"objects": ["sun"], "name": "sun"})));
         let undo = s.undo.len();
-        assert!(run(
-            &mut s,
-            "group_objects",
-            json!({"objects": waves, "name": "Waves"})
-        ));
+        assert!(run(&mut s, "group_objects", json!({"objects": waves, "name": "Waves"})));
         assert_eq!(s.undo.len(), undo + 1, "one step");
         assert_eq!(group(&mut s, "wave one"), json!("Waves"));
         assert_eq!(group(&mut s, "wave two"), json!("Waves"));
         assert_eq!(group(&mut s, "sun"), Value::Null);
         assert_eq!(group(&mut s, "sky"), Value::Null);
         // Into a group that's there, by its name; not one that isn't.
-        assert!(run(
-            &mut s,
-            "group_objects",
-            json!({"objects": ["sun"], "into": "waves"})
-        ));
+        assert!(run(&mut s, "group_objects", json!({"objects": ["sun"], "into": "waves"})));
         assert_eq!(group(&mut s, "sun"), json!("Waves"));
         // (Sewn with the group, so it's listed as one: not in two parts.)
         let members = s.group_members("Waves");
         assert_eq!(members.len(), 3);
         assert_eq!(s.group_run("Waves", members[0]), members);
-        assert!(!run(
-            &mut s,
-            "group_objects",
-            json!({"objects": ["sky"], "into": "clouds"})
-        ));
+        assert!(!run(&mut s, "group_objects", json!({"objects": ["sky"], "into": "clouds"})));
         // One shape, or a shape and its own outline, is no group.
         s.set_selection(&[0]);
         assert!(!s.action_enabled(crate::commands::Action::Group));
@@ -6821,12 +6690,7 @@ mod tests {
             .iter()
             .find(|t| t["name"] == "add_svg")
             .unwrap();
-        assert!(
-            add["description"]
-                .as_str()
-                .unwrap()
-                .contains("parts of one thing")
-        );
+        assert!(add["description"].as_str().unwrap().contains("parts of one thing"));
     }
 
     #[test]
@@ -6937,20 +6801,14 @@ mod tests {
         assert_eq!(s.undo.len(), undo + 1, "one step");
         let leaf = at(&s, "leaf");
         let p = &s.doc.shapes[leaf].params;
-        assert_eq!(
-            p.motif,
-            Some(vec![vec![(0.0, 0.0), (2.0, 3.0), (4.0, 0.0)]])
-        );
+        assert_eq!(p.motif, Some(vec![vec![(0.0, 0.0), (2.0, 3.0), (4.0, 0.0)]]));
         assert_eq!(p.kind.unwrap_or(Kind::Fill), Kind::Fill, "a patterned fill");
         assert_ne!(s.design.stitch_count(), plain);
         // Kept in the file, and read back from it.
         let saved = s.doc.to_svg().unwrap();
         assert!(saved.contains("motif=0:0+2:3+4:0"), "{saved}");
         let back = zigzag::svg::load(saved.as_bytes()).unwrap();
-        assert!(
-            back.iter()
-                .any(|b| b.params.motif == s.doc.shapes[leaf].params.motif)
-        );
+        assert!(back.iter().any(|b| b.params.motif == s.doc.shapes[leaf].params.motif));
         // By an agent: a motif fill of its own lines, tiled and laid out.
         let r = ok(s.run_tool(
             "set_object",
@@ -6968,10 +6826,7 @@ mod tests {
             &json!({ "object": "leaf", "kind": "fill", "motif": [[[0, 0], [4, 0]]], "tile_mm": [4, 2] }),
         ));
         assert!(
-            r["settings"]["motif_problems"][0]
-                .as_str()
-                .unwrap()
-                .contains("along the fill's rows"),
+            r["settings"]["motif_problems"][0].as_str().unwrap().contains("along the fill's rows"),
             "{r}"
         );
         // As SVG path data in mm, as agents tend to write it: its lines,
@@ -6984,27 +6839,13 @@ mod tests {
         let m = s.doc.shapes[at(&s, "leaf")].params.motif.clone().unwrap();
         assert_eq!(m.len(), 1, "{r}");
         assert!(m[0].len() > 4, "curves flattened: {m:?}");
-        let (x0, y0) = m[0]
-            .iter()
-            .fold((f64::MAX, f64::MAX), |a, q| (a.0.min(q.0), a.1.min(q.1)));
-        assert!(
-            x0.abs() < 0.01 && y0.abs() < 0.01,
-            "from its top-left: {m:?}"
-        );
+        let (x0, y0) = m[0].iter().fold((f64::MAX, f64::MAX), |a, q| (a.0.min(q.0), a.1.min(q.1)));
+        assert!(x0.abs() < 0.01 && y0.abs() < 0.01, "from its top-left: {m:?}");
         // (Not taken for an object's name.)
-        assert!(
-            s.run_tool("set_object", &json!({ "object": "leaf", "motif": "M1 1" }))
-                .is_error
-        );
+        assert!(s.run_tool("set_object", &json!({ "object": "leaf", "motif": "M1 1" })).is_error);
         ok(s.run_tool("set_object", &json!({ "object": "leaf", "motif": null })));
         assert!(s.doc.shapes[at(&s, "leaf")].params.motif.is_none());
-        assert!(
-            s.run_tool(
-                "set_object",
-                &json!({ "object": "leaf", "motif": [[[0, 0]]] })
-            )
-            .is_error
-        );
+        assert!(s.run_tool("set_object", &json!({ "object": "leaf", "motif": [[[0, 0]]] })).is_error);
     }
 
     #[test]
@@ -7797,10 +7638,7 @@ mod tests {
         assert!(!stray.iter().any(|n| n.starts_with("Eye")), "{v}");
         let lines = names("lines_on_ground");
         assert!(lines.iter().any(|n| n.starts_with("Road")), "{v}");
-        assert!(
-            !lines.iter().any(|n| n.starts_with("Eye")),
-            "on the flower: {v}"
-        );
+        assert!(!lines.iter().any(|n| n.starts_with("Eye")), "on the flower: {v}");
     }
 
     #[test]
@@ -7840,17 +7678,9 @@ mod tests {
         // Fixed as the review says: nothing left to report.
         let last = s.doc.shapes.len() - 1;
         ok(s.run_tool("move_object", &json!({ "object": b["object"], "to": last })));
-        ok(s.run_tool(
-            "set_object",
-            &json!({ "object": b["object"], "width_mm": 4.0 }),
-        ));
-        ok(s.run_tool(
-            "set_object",
-            &json!({ "object": "Bar_satin_ul=center", "satin_underlay": "auto" }),
-        ));
-        let t = (0..s.doc.shapes.len())
-            .find(|&i| s.doc.lettering(i).is_some())
-            .unwrap();
+        ok(s.run_tool("set_object", &json!({ "object": b["object"], "width_mm": 4.0 })));
+        ok(s.run_tool("set_object", &json!({ "object": "Bar_satin_ul=center", "satin_underlay": "auto" })));
+        let t = (0..s.doc.shapes.len()).find(|&i| s.doc.lettering(i).is_some()).unwrap();
         ok(s.run_tool("edit_text", &json!({ "object": t, "size_mm": 8.0 })));
         let v = review(&mut s);
         assert!(v["patch_border"].is_null(), "{v}");
@@ -7888,24 +7718,12 @@ mod tests {
         assert!(off.iter().any(|n| n.starts_with("Bar")), "{v}");
         assert!(!off.iter().any(|n| n.starts_with("Leaf")), "{v}");
         let open = names(&v, "too_open");
-        assert!(
-            open.iter().any(|n| n.starts_with("Ground"))
-                && open.iter().any(|n| n.starts_with("Bag")),
-            "{v}"
-        );
+        assert!(open.iter().any(|n| n.starts_with("Ground")) && open.iter().any(|n| n.starts_with("Bag")), "{v}");
         let same = names(&v, "same_direction");
-        assert!(
-            same.iter().any(|n| n.starts_with("Leaf")) && same.iter().any(|n| n.starts_with("Bag")),
-            "{v}"
-        );
+        assert!(same.iter().any(|n| n.starts_with("Leaf")) && same.iter().any(|n| n.starts_with("Bag")), "{v}");
         let findings = v["findings"].as_array().unwrap();
         assert!(findings[0].as_str().unwrap().contains("underlay"), "{v}");
-        assert!(
-            v["findings"]
-                .to_string()
-                .contains("You turned Sew over fill on"),
-            "{v}"
-        );
+        assert!(v["findings"].to_string().contains("You turned Sew over fill on"), "{v}");
 
         // Taken: each fix as the review gives it, and nothing left to say.
         for (k, fix) in [("underlay_off", "fix"), ("too_open", "fix")] {
@@ -7916,10 +7734,7 @@ mod tests {
             }
         }
         for x in v["same_direction"].as_array().unwrap() {
-            ok(s.run_tool(
-                "set_object",
-                &json!({ "object": x["object"], "angle": x["suggest"] }),
-            ));
+            ok(s.run_tool("set_object", &json!({ "object": x["object"], "angle": x["suggest"] })));
         }
         ok(s.run_tool("set_document", &json!({ "over_sewn": false })));
         let v = review(&mut s);
@@ -8896,10 +8711,7 @@ mod tests {
         );
         assert!(r.is_error);
         let e = text(&r);
-        assert!(
-            e.contains("`added`") && e.contains("$0.added.0.name"),
-            "{e}"
-        );
+        assert!(e.contains("`added`") && e.contains("$0.added.0.name"), "{e}");
     }
 
     #[test]

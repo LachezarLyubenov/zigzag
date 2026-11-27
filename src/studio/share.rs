@@ -264,27 +264,25 @@ impl Store {
             .into_iter()
             .flatten()
             .filter_map(|r| {
-                let read = (|| {
-                    Some(Record {
-                        design: s(r, "design")?,
-                        asset: s(r, "asset")?,
-                        settings: Settings {
-                            name: s(r, "name").unwrap_or_default(),
-                            access: Access::from_key(r["access"].as_str()?)?,
-                            days: r["days"]
-                                .as_u64()
-                                .map_or(FOREVER, |d| d.min(FOREVER as u64) as u32),
-                            license: s(r, "license").unwrap_or_else(|| LICENSES[0].0.into()),
-                            editable: r["editable"].as_bool().unwrap_or(true),
-                        },
-                        url: s(r, "url"),
-                        expires: r["expires"].as_u64(),
-                        uploaded: r["uploaded"].as_u64().unwrap_or(0),
-                        hidden: r["hidden"].as_bool().unwrap_or(false),
-                        by: s(r, "by"),
-                        file: s(r, "file"),
-                    })
-                })();
+                let read = (|| Some(Record {
+                    design: s(r, "design")?,
+                    asset: s(r, "asset")?,
+                    settings: Settings {
+                        name: s(r, "name").unwrap_or_default(),
+                        access: Access::from_key(r["access"].as_str()?)?,
+                        days: r["days"]
+                            .as_u64()
+                            .map_or(FOREVER, |d| d.min(FOREVER as u64) as u32),
+                        license: s(r, "license").unwrap_or_else(|| LICENSES[0].0.into()),
+                        editable: r["editable"].as_bool().unwrap_or(true),
+                    },
+                    url: s(r, "url"),
+                    expires: r["expires"].as_u64(),
+                    uploaded: r["uploaded"].as_u64().unwrap_or(0),
+                    hidden: r["hidden"].as_bool().unwrap_or(false),
+                    by: s(r, "by"),
+                    file: s(r, "file"),
+                }))();
                 if read.is_none() {
                     kept.push(r.clone());
                 }
@@ -1383,10 +1381,7 @@ impl Studio {
                     // And the file it's of (as known before, if it has
                     // none yet).
                     r.file = self.share.busy_file.clone().or_else(|| {
-                        self.share
-                            .store()
-                            .find(&r.design)
-                            .and_then(|b| b.file.clone())
+                        self.share.store().find(&r.design).and_then(|b| b.file.clone())
                     });
                     // The next share starts the way this one went (not private).
                     if r.settings.access != Access::Private {
@@ -2638,11 +2633,7 @@ mod tests {
 
         // A change that doesn't reach the server isn't left looking made:
         // the panel shows how it's shared, and the choice can be made again.
-        let base = h
-            .state_mut()
-            .share
-            .base
-            .replace("http://127.0.0.1:9".into());
+        let base = h.state_mut().share.base.replace("http://127.0.0.1:9".into());
         h.get_by_label("License: CC0 (public domain)").click();
         h.run_steps(2);
         h.get_by_label("CC BY 4.0").click();
@@ -2976,10 +2967,7 @@ mod tests {
             .set_thread_chart(crate::threads::Brand::Janome);
         h.state_mut().sync.last_look = None;
         settle(&mut h);
-        assert!(
-            h.state().sync.retry_at.is_some(),
-            "waits before trying again"
-        );
+        assert!(h.state().sync.retry_at.is_some(), "waits before trying again");
         assert_ne!(
             f.state.lock().unwrap()["settings_doc"]["threads.chart"]["v"],
             "janome"

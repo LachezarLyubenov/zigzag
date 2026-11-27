@@ -471,14 +471,8 @@ pub fn paint(p: &Painter, r: Rect, icon: Icon, c: Color32) {
         }
         Icon::Book => {
             // Two pages, open, meeting at the spine.
-            closed(
-                &[(0.08, 0.24), (0.47, 0.32), (0.47, 0.86), (0.08, 0.78)],
-                None,
-            );
-            closed(
-                &[(0.53, 0.32), (0.92, 0.24), (0.92, 0.78), (0.53, 0.86)],
-                None,
-            );
+            closed(&[(0.08, 0.24), (0.47, 0.32), (0.47, 0.86), (0.08, 0.78)], None);
+            closed(&[(0.53, 0.32), (0.92, 0.24), (0.92, 0.78), (0.53, 0.86)], None);
         }
         Icon::Sparkle => {
             // A four-point star (two thin diamonds) and a small one beside it.

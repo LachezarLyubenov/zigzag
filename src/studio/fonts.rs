@@ -11,8 +11,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use std::sync::mpsc;
 use zigzag::svg::font_files;
+use std::sync::mpsc;
 
 use serde_json::Value;
 
@@ -277,10 +277,7 @@ fn curl_get(url: &str) -> Result<Vec<u8>, String> {
         .args(["--fail", "--silent", "--show-error", "--location"])
         .args(["--proto", "=https,http", "--connect-timeout", "20"])
         .args(["--max-time", "120", "--max-filesize", "40000000"])
-        .args([
-            "--user-agent",
-            concat!("ZigZag/", env!("CARGO_PKG_VERSION")),
-        ])
+        .args(["--user-agent", concat!("ZigZag/", env!("CARGO_PKG_VERSION"))])
         .arg(url)
         .output()
         .map_err(|e| format!("curl: {e}"))?;
@@ -477,10 +474,8 @@ impl FontStore {
         self.failed.remove(&f.family);
         let Some(dir) = self.dir() else {
             self.getting.remove(&f.family);
-            self.failed.insert(
-                f.family.clone(),
-                "there's no settings folder to keep it in".into(),
-            );
+            self.failed
+                .insert(f.family.clone(), "there's no settings folder to keep it in".into());
             return true;
         };
         let tx = self.tx.clone();
@@ -653,11 +648,7 @@ impl crate::app::Studio {
     /// Start downloading `font` if it isn't here (picked in the Add Text
     /// window, before there's lettering set in it).
     pub(crate) fn fetch_font_if_missing(&mut self, font: &str) {
-        if !self
-            .fonts_here()
-            .iter()
-            .any(|h| h.eq_ignore_ascii_case(font))
-        {
+        if !self.fonts_here().iter().any(|h| h.eq_ignore_ascii_case(font)) {
             self.font_store.want_catalogue();
             if self.font_store.fetch(font) {
                 self.status = format!("Downloading the font {font}…");
@@ -710,8 +701,7 @@ impl crate::app::Studio {
                 .map(|c| c.to_string())
                 .collect::<Vec<_>>()
                 .join(" ");
-            self.status =
-                format!("{font} has no {list}: it's left blank, or as the font's empty box.");
+            self.status = format!("{font} has no {list}: it's left blank, or as the font's empty box.");
         }
     }
 
@@ -767,8 +757,7 @@ impl crate::app::Studio {
                 };
                 if resets.iter().any(|f| f.eq_ignore_ascii_case(&spec.font)) {
                     let before = self.doc.to_svg().ok();
-                    if self.doc.set_lettering(i, &spec).is_ok() && self.doc.to_svg().ok() != before
-                    {
+                    if self.doc.set_lettering(i, &spec).is_ok() && self.doc.to_svg().ok() != before {
                         changed = true;
                     }
                 }
@@ -860,27 +849,22 @@ impl crate::app::Studio {
             return;
         };
         let (mut close, mut retry) = (false, false);
-        dialog::show(
-            ctx,
-            egui::Id::unique("font-warning"),
-            dialog::Place::Top,
-            |ui| {
-                dialog::heading(ui, &w.title);
-                dialog::body(ui, &w.body);
-                dialog::buttons(ui, |ui| {
-                    if w.retry {
-                        retry = dialog::primary(ui, "Try Again", true).clicked();
-                        close = dialog::secondary(ui, "OK").clicked();
-                    } else {
-                        close = dialog::primary(ui, "OK", true).clicked();
-                    }
-                    close |= ui.input(|i| {
-                        i.key_pressed(egui::Key::Escape)
-                            || (!w.retry && i.key_pressed(egui::Key::Enter))
-                    });
+        dialog::show(ctx, egui::Id::unique("font-warning"), dialog::Place::Top, |ui| {
+            dialog::heading(ui, &w.title);
+            dialog::body(ui, &w.body);
+            dialog::buttons(ui, |ui| {
+                if w.retry {
+                    retry = dialog::primary(ui, "Try Again", true).clicked();
+                    close = dialog::secondary(ui, "OK").clicked();
+                } else {
+                    close = dialog::primary(ui, "OK", true).clicked();
+                }
+                close |= ui.input(|i| {
+                    i.key_pressed(egui::Key::Escape)
+                        || (!w.retry && i.key_pressed(egui::Key::Enter))
                 });
-            },
-        );
+            });
+        });
         if retry {
             self.font_store.warning = None;
             self.font_store.warned.remove(&w.family.to_lowercase());
@@ -1019,11 +1003,8 @@ mod tests {
         // (As long as the name it replaces, so nothing moves.)
         assert_eq!(to.len(), "Hershey Sans".len());
         let short = to.replace(' ', "");
-        let mut b = std::fs::read(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/fonts/hershey-sans.ttf"
-        ))
-        .unwrap();
+        let mut b = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/fonts/hershey-sans.ttf"))
+            .unwrap();
         let swap = |b: &mut Vec<u8>, from: &[u8], to: &[u8]| {
             let mut n = 0;
             let mut i = 0;
@@ -1036,8 +1017,7 @@ mod tests {
             }
             n
         };
-        let utf16 =
-            |t: &str| -> Vec<u8> { t.encode_utf16().flat_map(|u| u.to_be_bytes()).collect() };
+        let utf16 = |t: &str| -> Vec<u8> { t.encode_utf16().flat_map(|u| u.to_be_bytes()).collect() };
         let mut n = swap(&mut b, b"Hershey Sans", to.as_bytes());
         n += swap(&mut b, b"HersheySans", short.as_bytes());
         n += swap(&mut b, &utf16("Hershey Sans"), &utf16(to));
@@ -1046,13 +1026,7 @@ mod tests {
         b
     }
 
-    fn studio_with(
-        dir: &Path,
-        files: HashMap<String, Vec<u8>>,
-    ) -> (
-        crate::app::Studio,
-        std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    ) {
+    fn studio_with(dir: &Path, files: HashMap<String, Vec<u8>>) -> (crate::app::Studio, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
         let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let mut s = crate::app::Studio::with_file(None, None);
         s.font_store = FontStore {
@@ -1105,10 +1079,7 @@ mod tests {
         let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="80mm" height="40mm" viewBox="0 0 80 40"><text id="hello_fill" x="4" y="28" font-family="Hershey Tset" font-size="21" fill="#000000">Hi</text></svg>"##;
         let doc = zigzag::document::Document::from_svg(svg, "t", None).unwrap();
         // Not here: drawn in a stand-in (an ordinary font's areas).
-        assert!(matches!(
-            doc.shapes[0].geometry,
-            zigzag::svg::Geometry::Fill { .. }
-        ));
+        assert!(matches!(doc.shapes[0].geometry, zigzag::svg::Geometry::Fill { .. }));
         s.set_document(doc);
         // Planning waits for it a moment.
         assert!(s.fonts_hold_plan());
@@ -1116,10 +1087,7 @@ mod tests {
         // Downloaded once, checked, kept, and the design drawn in it: a
         // single-line font's lines.
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
-        assert!(matches!(
-            s.doc.shapes[0].geometry,
-            zigzag::svg::Geometry::Stroke { .. }
-        ));
+        assert!(matches!(s.doc.shapes[0].geometry, zigzag::svg::Geometry::Stroke { .. }));
         assert!(s.dirty, "planned again");
         assert!(!s.modified, "opening it changed nothing");
         assert!(s.font_store.warning.is_none());
@@ -1167,17 +1135,10 @@ mod tests {
         wait_for_fonts(&mut s);
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
         let i = s.doc.shapes.iter().position(|x| x.uid == uid).unwrap();
-        assert!(matches!(
-            s.doc.shapes[i].geometry,
-            zigzag::svg::Geometry::Stroke { .. }
-        ));
+        assert!(matches!(s.doc.shapes[i].geometry, zigzag::svg::Geometry::Stroke { .. }));
         // Its size worked out in the font itself: capitals as tall as set.
         let b = zigzag::svg::shapes_bounds(&s.doc.shapes[i..=i]);
-        assert!(
-            (b.height() / 10.0 - spec.size_mm).abs() < 0.15,
-            "{}",
-            b.height()
-        );
+        assert!((b.height() / 10.0 - spec.size_mm).abs() < 0.15, "{}", b.height());
         assert!(s.font_store.reset.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1198,14 +1159,9 @@ mod tests {
             ("/400.ttf".to_string(), font),
         ]);
         let (mut s, _) = studio_with(&dir, files);
-        let i = s
-            .add_lettering(&zigzag::document::TextSpec::default(), (0.0, 0.0))
-            .unwrap();
+        let i = s.add_lettering(&zigzag::document::TextSpec::default(), (0.0, 0.0)).unwrap();
         let uid = s.doc.shapes[i].uid;
-        assert_eq!(
-            s.doc.shapes[i].params.kind,
-            Some(zigzag::params::Kind::Satin)
-        );
+        assert_eq!(s.doc.shapes[i].params.kind, Some(zigzag::params::Kind::Satin));
         // The menu, once the catalogue is in (it lists the font): picked
         // from it.
         let ctx = eframe::egui::Context::default();
@@ -1218,10 +1174,7 @@ mod tests {
             s.tick_fonts(&ctx);
             menu = s.fonts();
         }
-        assert!(
-            menu.iter()
-                .any(|f| f.name == "Hershey Ruun" && f.embroidery)
-        );
+        assert!(menu.iter().any(|f| f.name == "Hershey Ruun" && f.embroidery));
         let mut spec = s.doc.lettering(i).unwrap();
         spec.font = "Hershey Ruun".into();
         crate::lettering::picked_font(&mut spec, &menu);
@@ -1255,17 +1208,11 @@ mod tests {
         let (mut s, calls) = studio_with(&dir, files);
         let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="80mm" height="40mm" viewBox="0 0 80 40"><text id="hello_fill" x="4" y="28" font-family="Hershey Nuuw" font-size="21">Hi</text></svg>"##;
         s.set_document(zigzag::document::Document::from_svg(svg, "t", None).unwrap());
-        assert!(
-            s.font_store.warning.is_none(),
-            "warned before the server answered"
-        );
+        assert!(s.font_store.warning.is_none(), "warned before the server answered");
         wait_for_fonts(&mut s);
         assert!(s.font_store.warning.is_none());
         assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
-        assert!(matches!(
-            s.doc.shapes[0].geometry,
-            zigzag::svg::Geometry::Stroke { .. }
-        ));
+        assert!(matches!(s.doc.shapes[0].geometry, zigzag::svg::Geometry::Stroke { .. }));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1289,29 +1236,20 @@ mod tests {
         let files = HashMap::from([("/v1/fonts".to_string(), b"{\"fonts\": []}".to_vec())]);
         let (mut s, _) = studio_with(&dir, files);
         let svg = |text: &str| {
-            format!(
-                r##"<svg xmlns="http://www.w3.org/2000/svg" width="80mm" height="40mm" viewBox="0 0 80 40"><text id="hello_fill" x="4" y="28" font-family="Hershey Sans" font-size="21">{text}</text></svg>"##
-            )
+            format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="80mm" height="40mm" viewBox="0 0 80 40"><text id="hello_fill" x="4" y="28" font-family="Hershey Sans" font-size="21">{text}</text></svg>"##)
         };
         // Every character there: nothing to say.
         s.set_document(zigzag::document::Document::from_svg(&svg("Mom's"), "t", None).unwrap());
         assert!(s.font_store.warning.is_none());
         // A curly apostrophe Hershey Sans hasn't got: said in the status
         // line, no dialog, and the letters stay Hershey's lines.
-        s.set_document(
-            zigzag::document::Document::from_svg(&svg("Mom\u{2019}s"), "t", None).unwrap(),
-        );
+        s.set_document(zigzag::document::Document::from_svg(&svg("Mom\u{2019}s"), "t", None).unwrap());
         assert!(s.font_store.warning.is_none());
-        assert_eq!(
-            s.status,
-            "Hershey Sans has no \u{2019}: it's left blank, or as the font's empty box."
-        );
+        assert_eq!(s.status, "Hershey Sans has no \u{2019}: it's left blank, or as the font's empty box.");
         assert!(s.doc.shapes[0].is_single_line());
         // Once: not again for the same font and character.
         s.status.clear();
-        s.set_document(
-            zigzag::document::Document::from_svg(&svg("Dad\u{2019}s"), "t", None).unwrap(),
-        );
+        s.set_document(zigzag::document::Document::from_svg(&svg("Dad\u{2019}s"), "t", None).unwrap());
         assert!(s.status.is_empty(), "{}", s.status);
         // A design with no text asks nothing of the fonts.
         let plain = r##"<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="40mm" viewBox="0 0 40 40"><rect x="5" y="5" width="30" height="30" fill="#c33"/></svg>"##;

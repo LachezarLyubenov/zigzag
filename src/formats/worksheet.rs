@@ -473,16 +473,10 @@ mod tests {
         assert!(!h.contains("Cap <1>"));
         // The design, and a picture for each of the three steps.
         assert_eq!(h.matches("data:image/png;base64,").count(), 4);
-        assert!(
-            h.contains("<b>Black</b>") && h.contains("<b>Red</b>"),
-            "Brother names"
-        );
+        assert!(h.contains("<b>Black</b>") && h.contains("<b>Red</b>"), "Brother names");
         assert!(h.contains("Brother 900"), "Brother numbers");
         assert!(h.contains("heart"));
-        assert!(
-            h.contains("<b>Stop</b>, same thread"),
-            "the third step stops"
-        );
+        assert!(h.contains("<b>Stop</b>, same thread"), "the third step stops");
         assert!(h.contains("data-stitches=6 data-trims=1 data-change=1"));
         // 9 stitches at 600/min, a thread change, a stop, one trim.
         let s = 9.0 * 60.0 / 600.0 + 2.0 * CHANGE_S + TRIM_S;

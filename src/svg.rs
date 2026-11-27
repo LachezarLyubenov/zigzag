@@ -233,13 +233,8 @@ pub fn fontdb() -> std::sync::Arc<usvg::fontdb::Database> {
         db.load_system_fonts();
         // (And the ones that come with ZigZag, and the app's own named
         // before there was a database.)
-        let bundled = bundled_font_dir()
-            .map(|d| font_files(&d))
-            .unwrap_or_default();
-        for f in bundled
-            .into_iter()
-            .chain(std::mem::take(&mut *waiting_fonts()))
-        {
+        let bundled = bundled_font_dir().map(|d| font_files(&d)).unwrap_or_default();
+        for f in bundled.into_iter().chain(std::mem::take(&mut *waiting_fonts())) {
             let _ = db.load_font_file(f);
         }
         std::sync::Arc::new(db)
@@ -443,10 +438,9 @@ fn text_options(doc: Option<&roxmltree::Document>, may_have_text: bool) -> usvg:
 /// `text`, `tspan` or `textPath` naming it.
 pub fn named_fonts(doc: &roxmltree::Document) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
-    for n in doc
-        .descendants()
-        .filter(|n| n.is_element() && matches!(n.tag_name().name(), "text" | "tspan" | "textPath"))
-    {
+    for n in doc.descendants().filter(|n| {
+        n.is_element() && matches!(n.tag_name().name(), "text" | "tspan" | "textPath")
+    }) {
         let from_style = n.attribute("style").and_then(|st| {
             st.split(';').find_map(|d| {
                 let (k, v) = d.split_once(':')?;
@@ -459,12 +453,7 @@ pub fn named_fonts(doc: &roxmltree::Document) -> Vec<(String, String)> {
         let first = list.split(',').next().unwrap_or("").trim();
         let name = first.trim_matches(|c| c == '"' || c == '\'').trim();
         let generic = [
-            "serif",
-            "sans-serif",
-            "monospace",
-            "cursive",
-            "fantasy",
-            "system-ui",
+            "serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui",
         ];
         if name.is_empty() || generic.iter().any(|g| g.eq_ignore_ascii_case(name)) {
             continue;
@@ -711,11 +700,9 @@ fn import_path(path: &usvg::Path, inherited: &Inherit, out: &mut Vec<Shape>) {
         let params = Params {
             // A route belongs to the element's own sewn part, not its group.
             // For a stroke-only element its unprefixed route is the stroke's.
-            via: ctx.stroke.via.clone().or_else(
-                || {
-                    if filled { None } else { ctx.base.via.clone() }
-                },
-            ),
+            via: ctx.stroke.via.clone().or_else(|| {
+                if filled { None } else { ctx.base.via.clone() }
+            }),
             ..base.merged(&ctx.stroke)
         };
         let width = params
@@ -783,15 +770,7 @@ fn import_text(text: &usvg::Text, inherited: &Inherit, out: &mut Vec<Shape>) {
                 // a line was asked for, satin say, a narrow column.)
                 if matches!(
                     params.kind,
-                    Some(
-                        Kind::Fill
-                            | Kind::Contour
-                            | Kind::Applique
-                            | Kind::Meander
-                            | Kind::Ripple
-                            | Kind::Cross
-                            | Kind::Tartan
-                    )
+                    Some(Kind::Fill | Kind::Contour | Kind::Applique | Kind::Meander | Kind::Ripple | Kind::Cross | Kind::Tartan)
                 ) {
                     params.kind = Some(Kind::Run);
                 }
@@ -1151,12 +1130,7 @@ mod added_fonts_tests {
             return;
         }
         let fams = crate::document::font_families();
-        for f in [
-            "Bebas Neue",
-            "Sacramento",
-            "Hershey Sans",
-            "Relief SingleLine",
-        ] {
+        for f in ["Bebas Neue", "Sacramento", "Hershey Sans", "Relief SingleLine"] {
             assert!(fams.iter().any(|n| n == f), "{f} isn't there");
         }
     }
@@ -1185,26 +1159,14 @@ mod added_fonts_tests {
         assert_eq!(lines.len(), 8);
         assert_eq!(s[0].params.kind, Some(Kind::Run));
         // (Satin asked for: a narrow column along each stroke.)
-        assert_eq!(
-            text_in("Hershey Sans", "satin", "H")[0].params.kind,
-            Some(Kind::Satin)
-        );
+        assert_eq!(text_in("Hershey Sans", "satin", "H")[0].params.kind, Some(Kind::Satin));
         let b = text_in("Bebas Neue", "fill", "H");
         assert!(matches!(b[0].geometry, Geometry::Fill { .. }));
         // A plain outline is never taken for a line.
         assert!(retraced(&[P::new(0.0, 0.0), P::new(10.0, 0.0), P::new(10.0, 10.0)]).is_none());
         assert_eq!(
-            retraced(&[
-                P::new(0.0, 0.0),
-                P::new(10.0, 0.0),
-                P::new(10.0, 10.0),
-                P::new(10.0, 0.0)
-            ]),
-            Some(vec![
-                P::new(0.0, 0.0),
-                P::new(10.0, 0.0),
-                P::new(10.0, 10.0)
-            ])
+            retraced(&[P::new(0.0, 0.0), P::new(10.0, 0.0), P::new(10.0, 10.0), P::new(10.0, 0.0)]),
+            Some(vec![P::new(0.0, 0.0), P::new(10.0, 0.0), P::new(10.0, 10.0)])
         );
     }
 
@@ -1217,10 +1179,7 @@ mod added_fonts_tests {
         if std::env::var_os("ZIGZAG_FONT_DIR").is_some() {
             return;
         }
-        assert_eq!(
-            font_lacks("Hershey Sans", "H\u{2019}s H\u{2019}"),
-            ['\u{2019}']
-        );
+        assert_eq!(font_lacks("Hershey Sans", "H\u{2019}s H\u{2019}"), ['\u{2019}']);
         assert!(font_lacks("Hershey Sans", "Mom's Caf\u{e9}").is_empty());
         assert!(font_lacks("No Such Font Anywhere", "\u{2605}").is_empty());
         // Still a single-line font's lines, the H and the s as they are
@@ -1229,17 +1188,11 @@ mod added_fonts_tests {
         let Geometry::Stroke { lines, .. } = &with[0].geometry else {
             panic!("set in another font: {:?}", with[0].geometry);
         };
-        let Geometry::Stroke { lines: plain, .. } =
-            &text_in("Hershey Sans", "fill", "Hs")[0].geometry
+        let Geometry::Stroke { lines: plain, .. } = &text_in("Hershey Sans", "fill", "Hs")[0].geometry
         else {
             unreachable!()
         };
-        assert!(
-            lines.len() >= plain.len(),
-            "{} vs {}",
-            lines.len(),
-            plain.len()
-        );
+        assert!(lines.len() >= plain.len(), "{} vs {}", lines.len(), plain.len());
         assert_eq!(lines[..3], plain[..3], "the H is Hershey's");
         // An ordinary font keeps its own letters too.
         let star = text_in("Bebas Neue", "fill", "H\u{2605}");
@@ -1261,17 +1214,9 @@ mod added_fonts_tests {
                 };
                 let plain: Vec<Polyline> = lines.iter().map(|(l, _)| l.clone()).collect();
                 let sewn = crate::stitch::stroke::joined(&plain, 5.0);
-                assert_eq!(
-                    sewn.len(),
-                    lines.len(),
-                    "{font} {text:?}: a stroke was dropped"
-                );
+                assert_eq!(sewn.len(), lines.len(), "{font} {text:?}: a stroke was dropped");
                 let d = crate::design::plan("t", &shapes, &crate::design::PlanOptions::default());
-                assert!(
-                    d.stitch_count() >= 2 * lines.len(),
-                    "{font} {text:?}: {}",
-                    d.stitch_count()
-                );
+                assert!(d.stitch_count() >= 2 * lines.len(), "{font} {text:?}: {}", d.stitch_count());
             }
         }
     }

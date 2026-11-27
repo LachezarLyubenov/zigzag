@@ -411,11 +411,7 @@ impl Studio {
         // Open as a whole till now: each run on its own from here.
         if self.layout.expanded.remove(g) {
             let all = uids(self, self.group_members(g));
-            self.layout
-                .open_runs
-                .entry(g.to_string())
-                .or_default()
-                .extend(all);
+            self.layout.open_runs.entry(g.to_string()).or_default().extend(all);
         }
         let run = uids(self, self.group_run(g, i));
         let open = self.layout.open_runs.entry(g.to_string()).or_default();
@@ -1877,9 +1873,7 @@ impl Studio {
         if !drag.split && m != IDENTITY {
             drag.split = true;
             if self.design.per_shape.len() == self.doc.shapes.len() {
-                let removed = !self.plan_cut
-                    && !self.planner.pending
-                    && !self.dirty
+                let removed = !self.plan_cut && !self.planner.pending && !self.dirty
                     && self.design.hide_crossing_travel(&drag.carried);
                 let split = self.design.split_shapes(&drag.carried);
                 if removed || split {
@@ -2717,12 +2711,7 @@ mod tests {
         let s = h.state_mut();
         assert_eq!(s.design.routes.len(), 1);
         let before = s.design.stitch_count();
-        let route = s
-            .design
-            .travels
-            .iter()
-            .find(|t| t.how == zigzag::design::TravelHow::Routed)
-            .unwrap();
+        let route = s.design.travels.iter().find(|t| t.how == zigzag::design::TravelHow::Routed).unwrap();
         let travel_points = route.to - route.from - 1;
         assert!(travel_points > 0);
         s.set_selection(&[1]);
