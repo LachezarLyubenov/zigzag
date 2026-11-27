@@ -18,13 +18,64 @@
 //!
 //! Little-endian, every length checked against what's left (see
 //! `zigzag::formats::plan`).
+//
+// Modified for EmbroIQ, 2026-11-27: keeps each check's `Code` too (version 2;
+// a version 1 file is ignored and planned again, as any mismatch is).
 
-use zigzag::checks::{Issue, Level};
+use zigzag::checks::{Code, Issue, Level};
 use zigzag::design::{Block, Design, Run, Travel, TravelHow};
 use zigzag::geom::P;
 
 const MAGIC: &[u8; 6] = b"ZZKEEP";
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
+
+/// Each check kind as it's kept: its place here. Only ever add to the end.
+const CODES: [Code; 19] = [
+    Code::LargerThanHoop,
+    Code::NotCentered,
+    Code::PlannerNote,
+    Code::LeftOut,
+    Code::Covered,
+    Code::TooSmallToFill,
+    Code::SmallLettering,
+    Code::NarrowFill,
+    Code::NarrowGap,
+    Code::SatinSplit,
+    Code::WideSatin,
+    Code::NarrowSatin,
+    Code::PartlyNarrowSatin,
+    Code::ExposedTravel,
+    Code::ShortStitches,
+    Code::LongStitches,
+    Code::ShortPieces,
+    Code::PiledNeedlePoints,
+    Code::ThickThread,
+];
+
+/// Where `code` is in [`CODES`]. (A match, so a new kind can't be missed.)
+fn code_index(code: Code) -> u8 {
+    match code {
+        Code::LargerThanHoop => 0,
+        Code::NotCentered => 1,
+        Code::PlannerNote => 2,
+        Code::LeftOut => 3,
+        Code::Covered => 4,
+        Code::TooSmallToFill => 5,
+        Code::SmallLettering => 6,
+        Code::NarrowFill => 7,
+        Code::NarrowGap => 8,
+        Code::SatinSplit => 9,
+        Code::WideSatin => 10,
+        Code::NarrowSatin => 11,
+        Code::PartlyNarrowSatin => 12,
+        Code::ExposedTravel => 13,
+        Code::ShortStitches => 14,
+        Code::LongStitches => 15,
+        Code::ShortPieces => 16,
+        Code::PiledNeedlePoints => 17,
+        Code::ThickThread => 18,
+    }
+}
 
 /// A stable hash of a recovery file's text (FNV-1a; the same in every
 /// build, unlike std's).
@@ -179,6 +230,7 @@ pub(crate) fn encode(key: u64, offset: P, d: &Design, issues: &[Issue]) -> Vec<u
             Level::Warning => 1,
             Level::Error => 2,
         });
+        w.u8(code_index(i.code));
         w.str(&i.message);
     }
     w.0
@@ -326,9 +378,11 @@ pub(crate) fn decode(
                 2 => Level::Error,
                 _ => return None,
             };
+            let code = *CODES.get(usize::from(r.u8()?))?;
             Some(Issue {
                 shape,
                 level,
+                code,
                 message: r.str()?,
             })
         })
@@ -387,6 +441,13 @@ pub(crate) fn decode(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_check_kind_keeps_its_own_place() {
+        for (k, code) in CODES.iter().enumerate() {
+            assert_eq!(usize::from(code_index(*code)), k, "{code:?}");
+        }
+    }
 
     #[test]
     fn a_kept_plan_reads_back_exactly() {

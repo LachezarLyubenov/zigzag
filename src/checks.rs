@@ -1,5 +1,9 @@
 //! Design checks: the size and width rules experienced digitizers apply,
 //! reported per object so the editor (and agents) can point at the problem.
+//
+// Modified for EmbroIQ, 2026-11-27: added `Code` and `Issue::code`, a
+// machine-readable kind for each issue, so an app can offer a fix for it
+// without reading the message text. The messages and levels are unchanged.
 
 use crate::design::{Design, PlanOptions, satin_rails};
 use crate::geom::{Bounds, P, Polyline, polyline_length};
@@ -14,11 +18,60 @@ pub enum Level {
     Error,
 }
 
+/// What kind of problem an [`Issue`] is, so code can act on it without
+/// reading the message (which is for people, and may change wording).
+/// Not `#[non_exhaustive]`: a new kind should fail to compile wherever
+/// issues are matched, so each place decides what to do with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Code {
+    /// The design is bigger than the hoop.
+    LargerThanHoop,
+    /// The design fits the hoop but isn't centred in it.
+    NotCentered,
+    /// The planner said what it did instead (for example, filled part of
+    /// a satin).
+    PlannerNote,
+    /// The planner had to leave an object out.
+    LeftOut,
+    /// Completely covered by objects sewn on top; it won't be stitched.
+    Covered,
+    /// A fill too small to fill.
+    TooSmallToFill,
+    /// Fill on what looks like lettering under 4 mm tall.
+    SmallLettering,
+    /// Fill on a shape narrow enough that satin would look cleaner.
+    NarrowFill,
+    /// A fill with a gap under 1 mm wide.
+    NarrowGap,
+    /// A wide satin whose long stitches are split (a note).
+    SatinSplit,
+    /// A satin wide enough to snag, with auto split off.
+    WideSatin,
+    /// A satin too narrow, on average, to look smooth.
+    NarrowSatin,
+    /// A satin narrow in part of its length.
+    PartlyNarrowSatin,
+    /// Travel that shows on top of stitches already sewn.
+    ExposedTravel,
+    /// Stitches shorter than the document allows.
+    ShortStitches,
+    /// Stitches longer than a machine sews as one.
+    LongStitches,
+    /// Pieces of thread between cuts too short for a trimmer.
+    ShortPieces,
+    /// Many needle points in one small spot.
+    PiledNeedlePoints,
+    /// Thread piled too thick.
+    ThickThread,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Issue {
     /// Index into the shape list, or `None` for whole-design issues.
     pub shape: Option<usize>,
     pub level: Level,
+    /// What kind of problem this is.
+    pub code: Code,
     pub message: String,
 }
 
@@ -444,15 +497,17 @@ pub fn machine_issues(design: &Design, opt: &PlanOptions) -> Vec<Issue> {
         }
         close(&mut piece, &mut pieces);
     }
-    let mut say = |tally: Tally, level: Level, text: &dyn Fn(usize, P, f64) -> String| {
-        for (shape, count, p, how) in tally.by {
-            out.push(Issue {
-                shape,
-                level,
-                message: text(count, p, how),
-            });
-        }
-    };
+    let mut say =
+        |tally: Tally, level: Level, code: Code, text: &dyn Fn(usize, P, f64) -> String| {
+            for (shape, count, p, how) in tally.by {
+                out.push(Issue {
+                    shape,
+                    level,
+                    code,
+                    message: text(count, p, how),
+                });
+            }
+        };
     let plural = |n: usize, one: &str, many: &str| {
         if n == 1 {
             format!("1 {one}")
@@ -460,7 +515,7 @@ pub fn machine_issues(design: &Design, opt: &PlanOptions) -> Vec<Issue> {
             format!("{n} {many}")
         }
     };
-    say(short, Level::Error, &|n, p, how| {
+    say(short, Level::Error, Code::ShortStitches, &|n, p, how| {
         format!(
             "{} shorter than the shortest the document allows ({:.1} mm; the shortest is {:.2} mm, at {}): a machine that drops short stitches would drop {}.",
             plural(n, "stitch", "stitches"),
@@ -470,7 +525,7 @@ pub fn machine_issues(design: &Design, opt: &PlanOptions) -> Vec<Issue> {
             if n == 1 { "it" } else { "them" }
         )
     });
-    say(long, Level::Warning, &|n, p, how| {
+    say(long, Level::Warning, Code::LongStitches, &|n, p, how| {
         format!(
             "{} longer than {:.1} mm (the longest is {:.1} mm, at {}): more than a machine sews as one stitch. Shorten the stitch length, or turn on a satin's auto split.",
             plural(n, "stitch", "stitches"),
@@ -479,7 +534,7 @@ pub fn machine_issues(design: &Design, opt: &PlanOptions) -> Vec<Issue> {
             at(p)
         )
     });
-    say(pieces, Level::Warning, &|n, p, how| {
+    say(pieces, Level::Warning, Code::ShortPieces, &|n, p, how| {
         format!(
             "{} of thread between cuts with under {SHORT_PIECE_STITCHES} stitches or {:.0} mm of sewing (the shortest is {:.1} mm, at {}): a trimmer can miss a piece that short. Join it to what's beside it (Connect, in the Document panel) or make it longer.",
             plural(n, "piece", "pieces"),
@@ -503,7 +558,7 @@ pub fn machine_issues(design: &Design, opt: &PlanOptions) -> Vec<Issue> {
         );
         spots.add(owner(bi, ri, k), p, count as f64);
     }
-    say(spots, Level::Info, &|n, p, how| {
+    say(spots, Level::Info, Code::PiledNeedlePoints, &|n, p, how| {
         format!(
             "{} where {HOLES} or more needle points fall within {:.1} mm of each other (up to {how:.0}, at {}): that many holes in one place can cut the cloth or break the thread. Short stitches (on a satin's tight curves) and a wider tip spread them.",
             plural(n, "spot", "spots"),
@@ -526,7 +581,7 @@ pub fn machine_issues(design: &Design, opt: &PlanOptions) -> Vec<Issue> {
             thick.add(owner(bi, ri, k), p, per);
         }
     }
-    say(thick, Level::Info, &|n, p, how| {
+    say(thick, Level::Info, Code::ThickThread, &|n, p, how| {
         format!(
             "Thread piles up over {} mm² ({how:.0} mm of it in one square millimetre at {}; a single layer of satin is about 5): stitching that thick is stiff and breaks needles. Open the spacing, or keep objects from lying on top of each other there.",
             n,
@@ -594,10 +649,11 @@ pub fn check(
     hoop_mm: Option<(f64, f64)>,
 ) -> Vec<Issue> {
     let mut out = Vec::new();
-    let mut add = |shape: Option<usize>, level: Level, message: String| {
+    let mut add = |shape: Option<usize>, level: Level, code: Code, message: String| {
         out.push(Issue {
             shape,
             level,
+            code,
             message,
         })
     };
@@ -638,6 +694,7 @@ pub fn check(
         add(
             Some(shape),
             Level::Info,
+            Code::ExposedTravel,
             format!(
                 "The thread crosses {rows} rows of stitches already sewn on its way from one part of this object to the next, and shows on top of them."
             ),
@@ -650,6 +707,7 @@ pub fn check(
             add(
                 None,
                 Level::Error,
+                Code::LargerThanHoop,
                 format!(
                     "Design is {:.1} × {:.1} mm; the hoop sews {:.0} × {:.0} mm.",
                     b.width() / 10.0,
@@ -664,6 +722,7 @@ pub fn check(
             add(
                 None,
                 Level::Warning,
+                Code::NotCentered,
                 "Design fits the hoop but isn't centered in it.".into(),
             );
         }
@@ -678,12 +737,12 @@ pub fn check(
         for (si, note) in &design.notes {
             if *si == i {
                 // An object the planner had to leave out is a warning.
-                let level = if note.starts_with("Couldn't") {
-                    Level::Warning
+                let (level, code) = if note.starts_with("Couldn't") {
+                    (Level::Warning, Code::LeftOut)
                 } else {
-                    Level::Info
+                    (Level::Info, Code::PlannerNote)
                 };
-                add(Some(i), level, note.clone());
+                add(Some(i), level, code, note.clone());
             }
         }
         match (&s.geometry, kind) {
@@ -692,6 +751,7 @@ pub fn check(
                     add(
                         Some(i),
                         Level::Info,
+                        Code::Covered,
                         "Completely covered by objects sewn on top; it won't be stitched.".into(),
                     );
                     continue;
@@ -702,6 +762,7 @@ pub fn check(
                     add(
                         Some(i),
                         Level::Warning,
+                        Code::TooSmallToFill,
                         format!(
                             "Only {:.1} mm across: too small to fill. Make it bigger or use Run.",
                             w.max(h)
@@ -734,6 +795,7 @@ pub fn check(
                     add(
                         Some(i),
                         Level::Warning,
+                        Code::SmallLettering,
                         "Looks like small lettering (under 4 mm tall). Fill won't read at this size: use Satin and keep letters at least 5 mm tall."
                             .into(),
                     );
@@ -741,6 +803,7 @@ pub fn check(
                     add(
                         Some(i),
                         Level::Warning,
+                        Code::NarrowFill,
                         format!(
                             "Only {:.1} mm wide: Satin looks cleaner than Fill on narrow shapes.",
                             w.min(h)
@@ -751,6 +814,7 @@ pub fn check(
                     add(
                         Some(i),
                         Level::Warning,
+                        Code::NarrowGap,
                         "Has a gap under 1 mm wide; thread will close it up.".into(),
                     );
                 }
@@ -794,6 +858,7 @@ pub fn check(
                     Some(split) if max > split => add(
                         Some(i),
                         Level::Info,
+                        Code::SatinSplit,
                         format!(
                             "Satin up to {max:.1} mm wide: stitches longer than {split:.1} mm are split so they don't snag."
                         ),
@@ -801,6 +866,7 @@ pub fn check(
                     None if max > 7.0 => add(
                         Some(i),
                         Level::Warning,
+                        Code::WideSatin,
                         format!(
                             "Satin up to {max:.1} mm wide: stitches over ~7 mm get loose and snag. Turn on auto split or use Fill."
                         ),
@@ -811,6 +877,7 @@ pub fn check(
                     add(
                         Some(i),
                         Level::Warning,
+                        Code::NarrowSatin,
                         format!(
                             "Satin only {mean:.1} mm wide on average: too narrow to look smooth. Use Run."
                         ),
@@ -826,6 +893,7 @@ pub fn check(
                     add(
                         Some(i),
                         Level::Warning,
+                        Code::PartlyNarrowSatin,
                         format!(
                             "{:.0}% of this satin is under {:.1} mm wide (thin strokes and points): it sews thin and ragged there. {what}",
                             share * 100.0,
@@ -993,6 +1061,55 @@ mod tests {
         wide.params.split = Some(0.0);
         let i = issues(&[wide], None);
         assert!(i.iter().any(|x| x.message.contains("loose and snag")));
+    }
+
+    #[test]
+    fn each_issue_says_what_kind_it_is() {
+        let fill = |rings: Vec<Polyline>| {
+            shape(
+                Geometry::Fill {
+                    rings,
+                    rule: FillRule::NonZero,
+                },
+                Kind::Fill,
+            )
+        };
+        let mut wide = shape(
+            Geometry::Stroke {
+                lines: vec![(vec![P::new(0.0, 0.0), P::new(300.0, 0.0)], false)],
+                width: 90.0,
+            },
+            Kind::Satin,
+        );
+        let mut all = issues(&[fill(vec![rect(0.0, 0.0, 200.0, 15.0)])], None);
+        let letters = (0..5)
+            .map(|k| rect(k as f64 * 30.0, 0.0, 20.0, 30.0))
+            .collect();
+        all.extend(issues(&[fill(letters)], None));
+        all.extend(issues(std::slice::from_ref(&wide), Some((10.0, 10.0))));
+        wide.params.split = Some(0.0);
+        all.extend(issues(&[wide], None));
+        let mut pts = line(P::new(0.0, 0.0), P::new(300.0, 0.0), 25.0);
+        pts.insert(4, P::new(78.0, 0.0));
+        let opt = PlanOptions {
+            min_stitch: 6.0,
+            ..Default::default()
+        };
+        all.extend(machine_issues(&sewn(vec![(pts, false)]), &opt));
+        // Each message names one kind, and every kind here is seen.
+        let kinds = [
+            (Code::NarrowFill, "Satin looks cleaner"),
+            (Code::SmallLettering, "small lettering"),
+            (Code::LargerThanHoop, "the hoop sews"),
+            (Code::SatinSplit, "are split"),
+            (Code::WideSatin, "loose and snag"),
+            (Code::ShortStitches, "shorter than the shortest"),
+        ];
+        for (code, says) in kinds {
+            let hits: Vec<&Issue> = all.iter().filter(|i| i.message.contains(says)).collect();
+            assert!(!hits.is_empty(), "{says}: {all:?}");
+            assert!(hits.iter().all(|i| i.code == code), "{says}: {hits:?}");
+        }
     }
 
     /// A design of one thread: each run's points, and whether the thread
