@@ -3,12 +3,18 @@
 //! file checker runs, in the browser.
 //!
 //! A machine file holds only stitches, so the fixes are the ones that don't
-//! need the shapes they came from: same-thread blocks sewn one after another
-//! joined (fewer thread changes), stitches too short to sew taken out,
+//! need the shapes they came from: stitches too short to sew taken out,
 //! stitches too long to sew split, thread carried across the design cut,
 //! and tie stitches added where pieces start and end without them. What
 //! needs the design itself (density, underlay, pull, lettering) is only
 //! reported.
+
+//
+// Modified for EmbroIQ, 2026-11-28: same-thread blocks sewn one after
+// another are no longer joined. They're the machine's stops (appliqué's
+// place-the-fabric and trim steps, or a pause for foam), and joining them
+// made the fixed copy sew straight through. They're kept, and
+// `Checked::stops` says how many there are. Nothing else changes.
 
 use super::read::{StitchFile, read_stitch_file};
 use super::{ExportOptions, Lock, LockStyle, plan, write_format_with};
@@ -71,6 +77,10 @@ pub struct Checked {
     /// What's still worth fixing, which needs the design rather than its
     /// stitches.
     pub remaining: Vec<String>,
+    /// Stops without a change of thread: blocks that sew the same thread
+    /// as the block before them (appliqué's place-the-fabric and trim
+    /// steps, or a pause). The fixed copy keeps every one.
+    pub stops: usize,
     /// The smallest common hoop it fits, mm (width, height).
     pub hoop: Option<(f64, f64)>,
     /// Machines ZigZag knows with a hoop it fits.
@@ -91,6 +101,7 @@ pub fn check_file(file: StitchFile, ext: &str) -> Checked {
     if before.stitches == 0 {
         notes.push("It has no stitches in it.".into());
     }
+    let stops = same_thread_stops(&original);
     let (fixed, fixes) = fix_design(&original, writes_trims(ext));
     let after = stats(&fixed);
     let remaining = remaining(&fixed);
@@ -106,6 +117,7 @@ pub fn check_file(file: StitchFile, ext: &str) -> Checked {
         before,
         after,
         remaining,
+        stops,
         hoop,
         machines,
     }
@@ -136,17 +148,6 @@ fn fix_design(original: &Design, trims: bool) -> (Design, Vec<Fix>) {
         }
     };
 
-    let joined = join_same_threads(&mut fixed);
-    fix(
-        "join",
-        joined,
-        format!(
-            "Joined {} that sewed the same thread one after another: {} fewer thread change{}.",
-            plural(joined, "block", "blocks"),
-            joined,
-            if joined == 1 { "" } else { "s" }
-        ),
-    );
     let short = drop_short(&mut fixed);
     fix(
         "short",
@@ -289,25 +290,11 @@ pub fn stats(d: &Design) -> Stats {
     }
 }
 
-/// Blocks of one thread sewn straight after a block of the same thread
-/// become one (the thread change between them is a cut). How many joined.
-fn join_same_threads(d: &mut Design) -> usize {
-    let mut out: Vec<Block> = Vec::with_capacity(d.blocks.len());
-    let mut joined = 0;
-    for mut b in d.blocks.drain(..) {
-        match out.last_mut() {
-            Some(prev) if prev.color == b.color => {
-                if let Some(first) = b.runs.first_mut() {
-                    first.trim_before = true;
-                }
-                prev.runs.append(&mut b.runs);
-                joined += 1;
-            }
-            _ => out.push(b),
-        }
-    }
-    d.blocks = out;
-    joined
+/// How many blocks sew the same thread as the block before them: the
+/// machine stops there without a change of thread (appliqué steps, or a
+/// pause the design asks for). They're kept as they are.
+fn same_thread_stops(d: &Design) -> usize {
+    d.blocks.windows(2).filter(|w| w[0].color == w[1].color).count()
 }
 
 /// Points of a run's ends left as they are: where tie stitches are, and a
@@ -560,8 +547,9 @@ mod tests {
     fn the_safe_fixes_are_made_and_said() {
         let c = check_file(messy(), "pes");
         let key = |k: &str| c.fixes.iter().find(|f| f.key == k).map(|f| f.count);
-        assert_eq!(key("join"), Some(1), "{:?}", c.fixes);
-        assert_eq!(c.after.color_changes, c.before.color_changes - 1);
+        assert_eq!(key("join"), None, "same-thread stops are never joined: {:?}", c.fixes);
+        assert_eq!(c.after.color_changes, c.before.color_changes, "the stop is kept");
+        assert_eq!(c.stops, 1, "the red blocks' stop is counted");
         assert_eq!(key("short"), Some(2), "{:?}", c.fixes);
         assert_eq!(key("long"), Some(1), "{:?}", c.fixes);
         assert_eq!(key("trim"), Some(1), "{:?}", c.fixes);
@@ -636,6 +624,43 @@ mod tests {
             let c = check(&write_format(&d, ext).unwrap(), ext).unwrap();
             assert!(c.fixes.is_empty(), "{ext}: {:?}", c.fixes);
             assert!(c.notes.is_empty(), "{ext}: {:?}", c.notes);
+        }
+    }
+
+    #[test]
+    fn applique_stops_survive_the_check_in_every_format() {
+        // Placement, stop, tack-down, stop, cover: three blocks of one
+        // thread, then a block of another.
+        let red = [200, 30, 30];
+        let ring = |r: f64| -> Polyline {
+            (0..=40)
+                .map(|k| {
+                    let a = k as f64 * std::f64::consts::TAU / 40.0;
+                    P::new(r * a.cos(), r * a.sin())
+                })
+                .collect()
+        };
+        let d = Design {
+            name: "applique".into(),
+            blocks: vec![
+                Block { color: red, runs: vec![Run { pts: ring(150.0), trim_before: false }] },
+                Block { color: red, runs: vec![Run { pts: ring(151.0), trim_before: false }] },
+                Block { color: red, runs: vec![Run { pts: ring(152.0), trim_before: false }] },
+                Block { color: [20, 20, 120], runs: vec![Run { pts: ring(60.0), trim_before: true }] },
+            ],
+            ..Default::default()
+        };
+        for ext in ["pes", "pec", "jef", "vp3", "dst", "exp"] {
+            let c = check(&write_format(&d, ext).unwrap(), ext).unwrap();
+            assert!(c.fixes.iter().all(|f| f.key != "join"), "{ext}: {:?}", c.fixes);
+            assert_eq!(c.fixed.blocks.len(), 4, "{ext}: every block kept");
+            assert_eq!(c.after.color_changes, c.before.color_changes, "{ext}");
+            let back = read_stitch_file(&c.write(ext).unwrap(), ext).unwrap();
+            assert_eq!(back.blocks.len(), 4, "{ext}: the fixed copy still stops");
+            // Formats with colours count them; DST and EXP have none, so
+            // every block reads as a new thread (and still stops).
+            let stops = if matches!(ext, "dst" | "exp") { 0 } else { 2 };
+            assert_eq!(c.stops, stops, "{ext}");
         }
     }
 

@@ -27,3 +27,14 @@ Based on upstream commit `61ab4aaf7ebbbdbd22d4a8482c8e79182693dda4`.
   circle of radius 4e30 made 195 million points. `flatten_path` outside an
   import is unlimited, as before. New test
   `an_svg_whose_curves_make_too_many_points_is_refused`.
+
+## 2026-11-28: file repair keeps stops in the same thread
+
+- `src/formats/repair.rs`: a machine file's blocks that sew the same thread
+  one after another are no longer joined. They're the machine's stops
+  (appliqué's place-the-fabric and trim steps, or a pause), and joining them
+  made the fixed copy sew an appliqué's tack-down and cover without
+  stopping. `Checked` gains `stops`, how many there are; the "join" fix is
+  gone. The other fixes are unchanged. The test
+  `the_safe_fixes_are_made_and_said` now expects the stop kept; new test
+  `applique_stops_survive_the_check_in_every_format`.
