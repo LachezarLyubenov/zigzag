@@ -6,6 +6,9 @@
 //! go Illustrator → ZigZag → Illustrator → ZigZag without losing
 //! anything. Document-wide settings live in a `data-zigzag` attribute on
 //! the root `<svg>`. Everything else in the file is preserved byte for byte.
+//
+// Modified for EmbroIQ, 2026-11-28: a test that a placed machine file sewn
+// as digitized keeps its ties and gains none. Nothing else changes.
 
 use crate::formats::Lock;
 use crate::geom::P;
@@ -2145,6 +2148,38 @@ mod tests {
 
     fn sample_pes() -> Vec<u8> {
         crate::formats::pes::write_pes(&sample_design())
+    }
+
+    #[test]
+    fn a_placed_file_sewn_as_digitized_keeps_its_ties_and_gains_none() {
+        let file = sample_pes();
+        let read = |bytes: &[u8]| {
+            let f = crate::formats::read::read_stitch_file(bytes, "pes").unwrap();
+            f.blocks
+                .iter()
+                .flat_map(|b| &b.runs)
+                .map(Vec::len)
+                .sum::<usize>()
+        };
+        let mut d = Document::empty();
+        let added = d
+            .place_stitch_file(&file, "pes", "badge", Placement::default())
+            .unwrap();
+        let mut plan = d.plan();
+        let opt = d.settings.export_options();
+        let usual = read(&crate::formats::write_format_with(&plan, "pes", &opt).unwrap());
+        plan.as_digitized = vec![false; d.shapes.len()];
+        for &i in &added {
+            plan.as_digitized[i] = true;
+        }
+        let kept = read(&crate::formats::write_format_with(&plan, "pes", &opt).unwrap());
+        assert_eq!(
+            kept,
+            read(&file),
+            "the file's own stitches and ties, no more"
+        );
+        let ties = 2 * added.len() * opt.lock.count as usize;
+        assert_eq!(usual, kept + ties, "tied twice without it");
     }
 
     #[test]

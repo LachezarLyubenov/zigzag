@@ -21,6 +21,7 @@
 //
 // Modified for EmbroIQ, 2026-11-27: keeps each check's `Code` too (version 2;
 // a version 1 file is ignored and planned again, as any mismatch is).
+// Modified for EmbroIQ, 2026-11-28: fills `Design::as_digitized` (empty).
 
 use zigzag::checks::{Code, Issue, Level};
 use zigzag::design::{Block, Design, Run, Travel, TravelHow};
@@ -433,6 +434,7 @@ pub(crate) fn decode(
             stitch_shapes,
             travels,
             satin_columns,
+            as_digitized: Vec::new(),
         },
         issues,
     ))

@@ -15,6 +15,8 @@
 // place-the-fabric and trim steps, or a pause for foam), and joining them
 // made the fixed copy sew straight through. They're kept, and
 // `Checked::stops` says how many there are. Nothing else changes.
+// Modified for EmbroIQ, 2026-11-28: `tied` and `ENDS` are `pub(crate)`, so
+// the writer tells a tie as file repair does.
 
 use super::read::{StitchFile, read_stitch_file};
 use super::{ExportOptions, Lock, LockStyle, plan, write_format_with};
@@ -299,7 +301,7 @@ fn same_thread_stops(d: &Design) -> usize {
 
 /// Points of a run's ends left as they are: where tie stitches are, and a
 /// file's own short or doubled stitches there hold the thread.
-const ENDS: usize = 7;
+pub(crate) const ENDS: usize = 7;
 
 /// Points closer than [`SHORT`] to the last one kept are taken out, away
 /// from a run's ends (see [`ENDS`]). How many.
@@ -392,7 +394,7 @@ fn piece_count(d: &Design) -> usize {
 
 /// Is there a tie in `pts` (its first few stitches, within a short way of
 /// where it starts, going back on themselves)?
-fn tied(pts: &[P]) -> bool {
+pub(crate) fn tied(pts: &[P]) -> bool {
     let near: Vec<P> = pts
         .iter()
         .take(7)

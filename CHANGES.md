@@ -38,3 +38,24 @@ Based on upstream commit `61ab4aaf7ebbbdbd22d4a8482c8e79182693dda4`.
   gone. The other fixes are unchanged. The test
   `the_safe_fixes_are_made_and_said` now expects the stop kept; new test
   `applique_stops_survive_the_check_in_every_format`.
+
+## 2026-11-28: a placed machine file is sewn as digitized
+
+- `src/design.rs`, `src/formats/mod.rs`: `Design` gains `as_digitized`,
+  the input shapes whose stitches are written as they were digitized (a
+  machine file placed into a design: its pieces already have the
+  digitizer's tie-ins and tie-offs). The caller sets it after planning;
+  empty, nothing changes. For a run that begins with such a shape and
+  already starts with a tie, the writer adds no tie-in; for one that ends
+  with such a shape and already ends with a tie, no tie-off (before a cut,
+  a change of thread or the end). Every other run, and a placed piece
+  without ties of its own, is tied as before. A tie is told as
+  `repair` tells one (`repair::tied`, now `pub(crate)` with `ENDS`), in
+  the points written, so a tie the shortest stitch leaves out is no tie.
+  Before this, exporting a design with a placed file tied each of its
+  pieces twice at both ends. `src/studio/plan_keep.rs` fills the new
+  field (empty). New tests `a_run_sewn_as_digitized_gets_a_tie_only_where_it_has_none`,
+  `a_shape_not_sewn_as_digitized_is_tied_even_if_it_looks_tied`,
+  `a_tie_off_is_left_out_before_a_cut_a_change_of_thread_and_the_end`,
+  `a_tie_too_short_to_be_written_is_no_tie` and
+  `a_placed_file_sewn_as_digitized_keeps_its_ties_and_gains_none`.

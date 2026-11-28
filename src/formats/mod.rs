@@ -1,5 +1,9 @@
 //! Output formats. PES/PEC/DST share a flat command stream (like pyembroidery's);
 //! the Brother Skitch's PEN format is encoded straight from the [`Design`].
+//
+// Modified for EmbroIQ, 2026-11-28: a run of a shape sewn as digitized
+// (`Design::as_digitized`) gets a tie-in or tie-off only where its own
+// stitches have none. Every other run is tied as before.
 
 pub mod charts;
 pub mod dst;
@@ -266,6 +270,12 @@ pub fn commands(d: &Design, opt: &StreamOptions) -> Vec<Cmd> {
 /// ([`Design::stitch_shapes`]): a shape's stitches, the locks and the jump
 /// that begin them and the lock and cut that end them. `None` for a change
 /// of thread, the end, and a design that doesn't say.
+///
+/// A run that begins with a shape sewn as digitized
+/// ([`Design::as_digitized`]) and already starts with a tie (as
+/// [`repair`] tells one) gets no tie-in of its own; one that ends with such
+/// a shape and already ends with a tie gets no tie-off. Every other run is
+/// tied as usual.
 pub fn commands_owned(d: &Design, opt: &StreamOptions) -> (Vec<Cmd>, Vec<Option<usize>>) {
     let mut owners: Vec<Option<usize>> = Vec::new();
     // The shape the last stitches were for.
@@ -285,6 +295,12 @@ pub fn commands_owned(d: &Design, opt: &StreamOptions) -> (Vec<Cmd>, Vec<Option<
     let r = |p: P| (p.x.is_finite() && p.y.is_finite()).then(|| rnd(p));
     let mut pos: Option<P> = None;
     let mut prev_dir = P::new(1.0, 0.0);
+    // The last run written ends with a tie of its own, and its last
+    // stitches are a shape's sewn as digitized: no tie-off is added.
+    let mut end_tied = false;
+    let digitized = |shape: Option<usize>| {
+        shape.is_some_and(|i| d.as_digitized.get(i).copied().unwrap_or(false))
+    };
 
     // Split long moves so no single step exceeds `max_step` on either axis,
     // measured between rounded points (what the encoder actually sees).
@@ -330,7 +346,9 @@ pub fn commands_owned(d: &Design, opt: &StreamOptions) -> (Vec<Cmd>, Vec<Option<
         if bi > 0
             && let Some(p) = pos
         {
-            tie(&mut out, p, prev_dir);
+            if !end_tied {
+                tie(&mut out, p, prev_dir);
+            }
             out.push(Cmd {
                 x: p.x,
                 y: p.y,
@@ -364,7 +382,9 @@ pub fn commands_owned(d: &Design, opt: &StreamOptions) -> (Vec<Cmd>, Vec<Option<
                 && run.trim_before
                 && let Some(p) = pos
             {
-                tie(&mut out, p, prev_dir);
+                if !end_tied {
+                    tie(&mut out, p, prev_dir);
+                }
                 out.push(Cmd {
                     x: p.x,
                     y: p.y,
@@ -380,6 +400,25 @@ pub fn commands_owned(d: &Design, opt: &StreamOptions) -> (Vec<Cmd>, Vec<Option<
                 .map_or(&[], |s| s.as_slice());
             let mut span = 0;
             owner = spans.first().map(|s| s.1);
+            // Whether the run's own stitches start and end with a tie,
+            // looked for in the points written (the ones too near the last
+            // to stitch left out, as below), for a shape sewn as digitized.
+            let (starts_tied, ends_tied) = {
+                let (first, last) = (digitized(owner), digitized(spans.last().map(|s| s.1)));
+                if first || last {
+                    let mut kept = vec![start];
+                    for &(_, q) in pts.iter().skip(1) {
+                        let at = kept[kept.len() - 1];
+                        if q != at && q.dist(at) >= opt.min_stitch {
+                            kept.push(q);
+                        }
+                    }
+                    let back: Vec<P> = kept.iter().rev().take(repair::ENDS).copied().collect();
+                    (first && repair::tied(&kept), last && repair::tied(&back))
+                } else {
+                    (false, false)
+                }
+            };
             // (A jump too long to split within the step cap can't be
             // made: the run is skipped rather than sewn from nowhere.)
             let reached = match pos {
@@ -403,7 +442,9 @@ pub fn commands_owned(d: &Design, opt: &StreamOptions) -> (Vec<Cmd>, Vec<Option<
                 .find(|v| v.len() > 0.5)
                 .map(|v| v.norm())
                 .unwrap_or(P::new(1.0, 0.0));
-            tie(&mut out, start, first_dir);
+            if !starts_tied {
+                tie(&mut out, start, first_dir);
+            }
             owners.resize(out.len(), owner);
             let mut cur = start;
             for &(k, q) in pts.iter().skip(1) {
@@ -425,10 +466,13 @@ pub fn commands_owned(d: &Design, opt: &StreamOptions) -> (Vec<Cmd>, Vec<Option<
                 owners.resize(out.len(), owner);
             }
             pos = Some(cur);
+            end_tied = ends_tied;
         }
     }
     if let Some(p) = pos {
-        tie(&mut out, p, prev_dir);
+        if !end_tied {
+            tie(&mut out, p, prev_dir);
+        }
         out.push(Cmd {
             x: p.x,
             y: p.y,
@@ -677,6 +721,147 @@ mod lock_tests {
                 max_step: 121.0,
             },
         )
+    }
+
+    /// One run of a shape's own stitches along x, units: with a tie of its
+    /// own (out 4 and back, twice) at the start and at the end as asked.
+    fn own_run(x0: f64, tie_in: bool, tie_off: bool) -> Vec<P> {
+        let mut pts = vec![P::new(x0, 0.0)];
+        if tie_in {
+            pts.extend([4.0, 0.0, 4.0, 0.0].map(|dx| P::new(x0 + dx, 0.0)));
+        }
+        pts.extend((1..=8).map(|k| P::new(x0 + k as f64 * 25.0, 0.0)));
+        if tie_off {
+            pts.extend([-4.0, 0.0, -4.0, 0.0].map(|dx| P::new(x0 + 200.0 + dx, 0.0)));
+        }
+        pts
+    }
+
+    /// `runs` as one block (a cut before each after the first), each run
+    /// the stitches of the shape of its index, with those shapes sewn as
+    /// digitized where `digitized` says.
+    fn shaped(runs: Vec<Vec<P>>, digitized: Vec<bool>) -> Design {
+        let n = runs.len();
+        Design {
+            blocks: vec![Block {
+                color: [0, 0, 0],
+                runs: runs
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, pts)| Run {
+                        pts,
+                        trim_before: i > 0,
+                    })
+                    .collect(),
+            }],
+            stitch_shapes: vec![(0..n).map(|i| vec![(0, i)]).collect()],
+            as_digitized: digitized,
+            ..Default::default()
+        }
+    }
+
+    fn stitches(cmds: &[Cmd]) -> usize {
+        cmds.iter().filter(|c| c.op == Op::Stitch).count()
+    }
+
+    #[test]
+    fn a_run_sewn_as_digitized_gets_a_tie_only_where_it_has_none() {
+        let lock = Lock::default();
+        let n = lock.count as usize;
+        for (tie_in, tie_off) in [(true, true), (true, false), (false, true), (false, false)] {
+            let run = own_run(0.0, tie_in, tie_off);
+            let own = run.len();
+            let as_digitized = stream(&shaped(vec![run.clone()], vec![true]), lock, 0.0);
+            let usual = stream(&shaped(vec![run], vec![false]), lock, 0.0);
+            let added = usize::from(!tie_in) + usize::from(!tie_off);
+            assert_eq!(
+                stitches(&as_digitized),
+                own + added * n,
+                "{tie_in} {tie_off}"
+            );
+            assert_eq!(stitches(&usual), own + 2 * n, "{tie_in} {tie_off}");
+            // The run's own stitches are all there, in order, as they came.
+            let pts: Vec<P> = as_digitized
+                .iter()
+                .filter(|c| c.op == Op::Stitch)
+                .map(|c| P::new(c.x, c.y))
+                .collect();
+            let skip = if tie_in { 0 } else { n };
+            assert_eq!(pts[0], P::new(0.0, 0.0));
+            assert_eq!(
+                &pts[skip + 1..skip + own],
+                &own_run(0.0, tie_in, tie_off)[1..]
+            );
+        }
+    }
+
+    #[test]
+    fn a_shape_not_sewn_as_digitized_is_tied_even_if_it_looks_tied() {
+        // (A satin's first stitches can turn back like a tie.)
+        let lock = Lock::default();
+        let n = lock.count as usize;
+        let runs = vec![own_run(0.0, true, true), own_run(400.0, true, true)];
+        let own: usize = runs.iter().map(Vec::len).sum();
+        for digitized in [vec![], vec![false, false], vec![false]] {
+            let cmds = stream(&shaped(runs.clone(), digitized.clone()), lock, 0.0);
+            assert_eq!(stitches(&cmds), own + 4 * n, "{digitized:?}");
+        }
+        // Only the second sewn as digitized: only its ties are left out.
+        let cmds = stream(&shaped(runs, vec![false, true]), lock, 0.0);
+        assert_eq!(stitches(&cmds), own + 2 * n);
+    }
+
+    #[test]
+    fn a_tie_off_is_left_out_before_a_cut_a_change_of_thread_and_the_end() {
+        let lock = Lock::default();
+        let n = lock.count as usize;
+        let mut d = shaped(
+            vec![own_run(0.0, true, true), own_run(400.0, true, true)],
+            vec![true, true, true],
+        );
+        d.blocks.push(Block {
+            color: [255, 0, 0],
+            runs: vec![Run {
+                pts: own_run(800.0, true, true),
+                trim_before: true,
+            }],
+        });
+        d.stitch_shapes.push(vec![vec![(0, 2)]]);
+        let own = d.stitch_count();
+        let cmds = stream(&d, lock, 0.0);
+        assert_eq!(stitches(&cmds), own, "no tie added anywhere");
+        // Still cut before the second run and the change of thread, and ended.
+        assert_eq!(cmds.iter().filter(|c| c.op == Op::Trim).count(), 3);
+        assert_eq!(cmds.iter().filter(|c| c.op == Op::ColorChange).count(), 1);
+        assert_eq!(cmds.last().map(|c| c.op), Some(Op::End));
+        // The same with no ties of their own: tied as usual.
+        let d = shaped(
+            vec![own_run(0.0, false, false), own_run(400.0, false, false)],
+            vec![true, true],
+        );
+        assert_eq!(stitches(&stream(&d, lock, 0.0)), d.stitch_count() + 4 * n);
+    }
+
+    #[test]
+    fn a_tie_too_short_to_be_written_is_no_tie() {
+        // The shortest stitch leaves the file's 0.4 mm tie out: one is added.
+        let lock = Lock::default();
+        let d = shaped(vec![own_run(0.0, true, true)], vec![true]);
+        let cmds = stream(&d, lock, 5.0);
+        let pts: Vec<P> = cmds
+            .iter()
+            .filter(|c| c.op == Op::Stitch)
+            .map(|c| P::new(c.x, c.y))
+            .collect();
+        assert!(repair::tied(&pts), "tied in");
+        let back: Vec<P> = pts.iter().rev().take(repair::ENDS).copied().collect();
+        assert!(repair::tied(&back), "tied off");
+        let plain = stream(
+            &shaped(vec![own_run(0.0, false, false)], vec![true]),
+            lock,
+            5.0,
+        );
+        assert_eq!(stitches(&cmds), stitches(&plain));
     }
 
     #[test]

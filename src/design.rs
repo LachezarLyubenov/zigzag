@@ -5,6 +5,10 @@
 //! (2) choose the sewing order (document order, or cap order: center-out and
 //! bottom-up), (3) generate each object's stitches, (4) chain them together,
 //! sewing short gaps straight across and trimming long ones.
+//
+// Modified for EmbroIQ, 2026-11-28: `Design::as_digitized`, the shapes whose
+// stitches are written as they were digitized (a machine file placed into
+// the design), for the writer's ties. Planning is unchanged.
 
 use crate::boolean;
 use crate::geom::{Bounds, FillRule, P, Polyline, dedupe, segment_inside};
@@ -77,6 +81,13 @@ pub struct Design {
     /// by its place among the shape's columns that are columns, as
     /// [`satin_rails`] gives them, whether sewn from its end).
     pub satin_columns: Vec<(usize, usize, bool)>,
+    /// Input shapes whose stitches are written as they were digitized, for
+    /// example the pieces of a machine file placed into the design (by
+    /// shape index; a shape past the end isn't): the writer ties one in
+    /// only where its stitches don't already start with a tie, and off
+    /// only where they don't already end with one. Set by the caller after
+    /// planning; empty, every run is tied as usual.
+    pub as_digitized: Vec<bool>,
 }
 
 /// How a stretch of travel gets where it's going.
@@ -3507,6 +3518,7 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
         stitch_shapes: Vec::new(),
         travels: Vec::new(),
         satin_columns: Vec::new(),
+        as_digitized: Vec::new(),
     };
     // What each shape covers and where it is, worked out when travel first
     // looks for cover.
