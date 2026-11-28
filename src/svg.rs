@@ -8,6 +8,10 @@
 // Modified for EmbroIQ, 2026-11-28: `Shape::trim_setting` and `stop_setting`
 // keep an explicit off setting where a group turns trim or stop on, as
 // `trim_before_setting` already does for trim before.
+//
+// Modified for EmbroIQ, 2026-11-28: `own_fonts_only` lets an app use only the
+// fonts that come with ZigZag and the ones it names, never the system's,
+// with a stand-in family for text in a font that isn't there.
 
 use crate::geom::{FillRule, P, Polyline, flatten_cubic, flatten_quad};
 use crate::params::{Kind, Params};
@@ -255,12 +259,24 @@ pub fn fontdb() -> std::sync::Arc<usvg::fontdb::Database> {
     w.get_or_insert_with(|| {
         // Loading system fonts is slow; do it once per process.
         let mut db = usvg::fontdb::Database::new();
-        db.load_system_fonts();
+        let stand_in = stand_in_font();
+        if stand_in.is_none() {
+            db.load_system_fonts();
+        }
         // (And the ones that come with ZigZag, and the app's own named
-        // before there was a database.)
+        // before there was a database, or since.)
         let bundled = bundled_font_dir().map(|d| font_files(&d)).unwrap_or_default();
-        for f in bundled.into_iter().chain(std::mem::take(&mut *waiting_fonts())) {
+        for f in bundled.iter().chain(named_files().iter()) {
             let _ = db.load_font_file(f);
+        }
+        if let Some(f) = stand_in {
+            // usvg sets text in a family that isn't there in the serif
+            // family, and serif, sans-serif and the rest by these names.
+            db.set_serif_family(f.clone());
+            db.set_sans_serif_family(f.clone());
+            db.set_cursive_family(f.clone());
+            db.set_fantasy_family(f.clone());
+            db.set_monospace_family(f);
         }
         std::sync::Arc::new(db)
     })
@@ -308,9 +324,40 @@ pub fn font_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     out
 }
 
-fn waiting_fonts() -> std::sync::MutexGuard<'static, Vec<std::path::PathBuf>> {
+/// Every font file an app has named ([`use_fonts`], [`add_fonts`]), so
+/// the fonts can be read again ([`own_fonts_only`]).
+fn named_files() -> std::sync::MutexGuard<'static, Vec<std::path::PathBuf>> {
     static FILES: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
     FILES.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn stand_in_cell() -> &'static std::sync::RwLock<Option<String>> {
+    static FAMILY: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+    &FAMILY
+}
+
+/// The family [`own_fonts_only`] named, if it was called.
+pub fn stand_in_font() -> Option<String> {
+    stand_in_cell().read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Use only the fonts that come with ZigZag and the ones the app names
+/// ([`use_fonts`], [`add_fonts`]), never the system's: an app that ships
+/// its own fonts, so lettering sews the same letters on every device and
+/// only from fonts it may use. Text in a font that isn't there, and in
+/// serif, sans-serif and the like, is set in `stand_in` (one of those
+/// fonts), which is also the [`default_font`](crate::document::default_font);
+/// a character none of the fonts has is the font's missing-character box
+/// (see [`parse_tree`]). `None` goes back to the system's fonts too.
+/// Call it before anything is parsed; called later, the fonts are read
+/// again.
+pub fn own_fonts_only(stand_in: Option<&str>) {
+    let mut cell = stand_in_cell().write().unwrap_or_else(|e| e.into_inner());
+    if cell.as_deref() != stand_in {
+        *cell = stand_in.map(str::to_string);
+        drop(cell);
+        *fonts_cell().write().unwrap_or_else(|e| e.into_inner()) = None;
+    }
 }
 
 /// Font files lettering should always have: the fonts an app ships with,
@@ -322,7 +369,7 @@ pub fn use_fonts(files: Vec<std::path::PathBuf>) {
     {
         let cell = fonts_cell().write().unwrap_or_else(|e| e.into_inner());
         if cell.is_none() {
-            waiting_fonts().extend(files);
+            named_files().extend(files);
             return;
         }
     }
@@ -390,6 +437,7 @@ pub fn add_fonts(files: &[std::path::PathBuf]) -> usize {
     let mut cell = fonts_cell().write().unwrap_or_else(|e| e.into_inner());
     let mut db = cell.as_deref().cloned().unwrap_or_default();
     let before = db.len();
+    named_files().extend(files.iter().cloned());
     for f in files {
         // A file that isn't a font adds nothing (fontdb logs it).
         let _ = db.load_font_file(f);

@@ -5,7 +5,10 @@
 //
 // Modified for EmbroIQ, 2026-11-28: when a letter case is applied, the text as
 // typed is recorded beside the settings and read back, so switching back to
-// "as typed" restores it. Nothing else changes.
+// "as typed" restores it.
+//
+// Modified for EmbroIQ, 2026-11-28: `default_font` is the app's stand-in font
+// when it named one (`svg::own_fonts_only`).
 
 use super::{Document, xml_escape};
 use crate::geom::{Affine, P, affine_inv, affine_mul};
@@ -227,9 +230,15 @@ pub fn font_families() -> Vec<String> {
     v
 }
 
-/// A clean sans font for embroidery lettering, whatever's installed.
+/// A clean sans font for embroidery lettering, whatever's installed (the
+/// app's own stand-in, if it named one: [`svg::own_fonts_only`]).
 pub fn default_font() -> String {
     let fams = font_families();
+    if let Some(f) = svg::stand_in_font()
+        && let Some(f) = fams.iter().find(|n| n.eq_ignore_ascii_case(&f))
+    {
+        return f.clone();
+    }
     for want in [
         "Poppins",
         "Inter",

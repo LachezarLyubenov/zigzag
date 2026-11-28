@@ -146,3 +146,19 @@ Based on upstream commit `61ab4aaf7ebbbdbd22d4a8482c8e79182693dda4`.
   `an_applique_covers_stitches_stay_under_the_split_length_at_sharp_corners`,
   `a_shortened_corner_still_covers_the_fabrics_edge` and
   `a_rounded_applique_cover_is_as_before`.
+
+## 2026-11-28: an app can use only its own fonts
+
+- `src/svg.rs`: `own_fonts_only(Some(family))` stops the font list from
+  reading the system's fonts: lettering and SVG text then use only the
+  fonts that come with ZigZag and the files the app names (`use_fonts`,
+  `add_fonts`, kept through a re-read). Text in a family that isn't there,
+  and in serif, sans-serif and the other generic families, is set in
+  `family`. `None` (the default) reads the system's fonts as before. Called
+  after fonts were read, the list is read again. New `stand_in_font`.
+- `src/document/lettering.rs`: `default_font` is that family when one was
+  named.
+- `tests/own_fonts.rs` (new, its own process, since the font list is one
+  per process): only the shipped families are listed, the default is the
+  stand-in, named files survive a re-read, and text in a missing family,
+  sans-serif, serif or an installed system font sets as the stand-in.
