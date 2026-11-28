@@ -2,6 +2,9 @@
 //! when it set the text. The Type tool uses this to put the caret between
 //! letters (a click, the arrow keys) and to draw it the height of the font,
 //! following the baseline on arcs and paths.
+//
+// Modified for EmbroIQ, 2026-11-28: glyphs are matched against the text as set
+// (its letter case applied), since lettering now reads back as typed.
 
 use super::Document;
 use crate::geom::P;
@@ -80,7 +83,8 @@ impl Document {
         let base = text.abs_transform();
         let offset = self.offset;
         let db = tree.fontdb();
-        let chars: Vec<char> = spec.text.chars().collect();
+        // The text as set (case applied), which is what the glyphs show.
+        let chars: Vec<char> = spec.case.apply(&spec.text).chars().collect();
         let mut pos = 0usize;
         let mut out = Vec::new();
         for span in text.layouted() {
@@ -164,7 +168,7 @@ impl Document {
         let Some(spec) = self.lettering(index) else {
             return Carets::default();
         };
-        let n = spec.text.chars().count();
+        let n = spec.case.apply(&spec.text).chars().count();
         let boxes = self.glyph_boxes(index);
         if boxes.is_empty() {
             return Carets::default();
@@ -252,6 +256,20 @@ mod tests {
         // Clicking near the start of the second line goes there.
         let p = c.at[6].0 + P::new(-5.0, 40.0);
         assert_eq!(c.nearest(p), Some(6));
+    }
+
+    #[test]
+    fn glyphs_follow_the_text_as_set_in_its_case() {
+        use crate::document::Case;
+        let spec = TextSpec {
+            case: Case::Upper,
+            ..TextSpec::default()
+        };
+        let (d, i) = doc_with("camp\nfire", spec);
+        assert_eq!(d.lettering(i).unwrap().text, "camp\nfire");
+        let ranges: Vec<_> = d.glyph_boxes(i).iter().map(|b| b.chars.clone()).collect();
+        assert_eq!(ranges, vec![0..1, 1..2, 2..3, 3..4, 5..6, 6..7, 7..8, 8..9]);
+        assert_eq!(d.carets(i).at.len(), 10);
     }
 
     #[test]
