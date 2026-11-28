@@ -1,6 +1,10 @@
 //! Reading machine files (PES, PEC, DST, EXP, JEF, VP3) into stitch blocks, and
 //! turning them into an editable SVG of manual-stitch paths.
 //! Decoding follows pyembroidery (MIT License, Copyright (c) 2018 Tatarize).
+//
+// Modified for EmbroIQ, 2026-11-28: VP3's cut (80 03) is read as a cut, and
+// the record after it as the move to where sewing goes on, not a stitch;
+// every design in a VP3 is read, not only the first.
 
 use super::jef_data::JEF_PALETTE;
 use super::pec_data::PEC_PALETTE;
@@ -452,110 +456,158 @@ fn read_vp3(d: &[u8]) -> Result<StitchFile> {
     f.take(7)?; // 00 02 00, bytes to the end of the file
     f.skip_string()?; // notes
     f.take(32)?; // extents, stitch count, thread count, 00 03 00, design length
-    let cx = f.units()?;
-    let cy = -f.units()?;
-    f.take(27)?; // the design's box and size
-    f.skip_string()?;
-    f.take(24)?; // 64 64, a unit matrix, "xxPP" 01 00
-    f.skip_string()?; // "Produced by     Software Ltd"
-    let count = f.u16()?;
     let mut bld = Builder::new();
     let mut colors = Vec::new();
-    for k in 0..count {
-        if f.at >= d.len() {
-            // Fewer blocks than the header promised: keep what's there.
-            break;
-        }
-        // One thread's block; whether the file ended before it did.
-        let read = (|| -> Result<bool> {
-            f.take(3)?; // 00 05 00
-            let len = f.i32()?;
-            let Some(whole) = usize::try_from(len)
-                .ok()
-                .and_then(|n| f.at.checked_add(n))
-            else {
-                bail!("VP3 thread block has no length")
-            };
-            // (Longer than the file: what's there of it.)
-            let end = whole.min(d.len());
-            let x = f.units()? + cx;
-            let y = -f.units()? + cy;
-            if k > 0 {
-                bld.color_change();
-            }
-            // Where the thread starts. (Any thread after the first starts
-            // where its block says, be that the design's center or on a line
-            // through it; the first, unless that's where the needle is.)
-            let start = P::new(x, y);
-            if k > 0 || start != bld.pos {
-                bld.pos = start;
-                bld.jumped = true;
-            }
-            // The thread: one color for plain thread, several for variegated
-            // (the first is shown).
-            let shades = f.u8()?;
-            f.u8()?; // transition
-            let mut color = [0u8; 3];
-            for m in 0..shades {
-                let rgb = f.take(3)?;
-                if m == 0 {
-                    color = [rgb[0], rgb[1], rgb[2]];
-                }
-                f.take(3)?; // parts, length
-            }
-            colors.push(color);
-            f.take(2)?; // thread type, weight
-            for _ in 0..3 {
-                f.skip_string()?; // catalog number, description, brand
-            }
-            f.take(15)?; // offset to the next block, 00 01 00, stitch bytes length
-            f.take(3)?; // 0A F6 00
-            let Some(body) = d.get(f.at..end) else {
-                bail!("VP3 thread block is truncated")
-            };
-            f.at = end;
-            let s8 = |b: u8| b as i8 as f64;
-            let s16 = |a: u8, b: u8| i16::from_be_bytes([a, b]) as f64;
-            let mut i = 0;
-            while i + 1 < body.len() {
-                let (b0, b1) = (body[i], body[i + 1]);
-                i += 2;
-                if b0 != 0x80 {
-                    bld.stitch(s8(b0), s8(b1));
-                    continue;
-                }
-                match b1 {
-                    // A long move: 16-bit deltas. Past what a needle sews in
-                    // one stitch, it's travel.
-                    0x01 => {
-                        let Some(w) = body.get(i..i + 4) else { break };
-                        i += 4;
-                        let (x, y) = (s16(w[0], w[1]), s16(w[2], w[3]));
-                        if x.abs() > 255.0 || y.abs() > 255.0 {
-                            bld.jump(x, y);
-                        } else {
-                            bld.stitch(x, y);
-                        }
-                    }
-                    0x03 => bld.jumped = true, // trim
-                    _ => {}                    // 02: the long move ends
-                }
-            }
-            Ok(whole > d.len())
+    // The threads read so far, in every design of the file.
+    let mut k: usize = 0;
+    // A file holds one design or more, one after another, each with its
+    // own center and thread blocks (a Pfaff machine's file held three,
+    // each of one thread).
+    'designs: loop {
+        let head = (|| -> Result<(f64, f64, usize)> {
+            let cx = f.units()?;
+            let cy = -f.units()?;
+            f.take(27)?; // the design's box and size
+            f.skip_string()?;
+            f.take(24)?; // 64 64, a unit matrix, "xxPP" 01 00
+            f.skip_string()?; // "Produced by     Software Ltd"
+            Ok((cx, cy, f.u16()?))
         })();
-        match read {
-            Ok(false) => {}
-            // Nothing read yet: not a VP3 that can be opened.
+        let (cx, cy, count) = match head {
+            Ok(head) => head,
             Err(e) if k == 0 => return Err(e),
-            // Cut short part way: what was read is kept, and it's said
-            // (as the other readers say it).
-            _ => {
+            // (A later design cut short: what was read is kept.)
+            Err(_) => {
                 bld.note(
                     "It ends in the middle of a thread's stitches: the file was cut short, so the end of the design is missing.",
                 );
                 break;
             }
+        };
+        for _ in 0..count {
+            if f.at >= d.len() {
+                // Fewer blocks than the header promised: keep what's there.
+                break 'designs;
+            }
+            // One thread's block; whether the file ended before it did.
+            let read = (|| -> Result<bool> {
+                f.take(3)?; // 00 05 00
+                let len = f.i32()?;
+                let Some(whole) = usize::try_from(len).ok().and_then(|n| f.at.checked_add(n))
+                else {
+                    bail!("VP3 thread block has no length")
+                };
+                // (Longer than the file: what's there of it.)
+                let end = whole.min(d.len());
+                let x = f.units()? + cx;
+                let y = -f.units()? + cy;
+                if k > 0 {
+                    bld.color_change();
+                }
+                // Where the thread starts. (Any thread after the first starts
+                // where its block says, be that the design's center or on a line
+                // through it; the first, unless that's where the needle is.)
+                let start = P::new(x, y);
+                if k > 0 || start != bld.pos {
+                    bld.pos = start;
+                    bld.jumped = true;
+                }
+                // The thread: one color for plain thread, several for variegated
+                // (the first is shown).
+                let shades = f.u8()?;
+                f.u8()?; // transition
+                let mut color = [0u8; 3];
+                for m in 0..shades {
+                    let rgb = f.take(3)?;
+                    if m == 0 {
+                        color = [rgb[0], rgb[1], rgb[2]];
+                    }
+                    f.take(3)?; // parts, length
+                }
+                colors.push(color);
+                f.take(2)?; // thread type, weight
+                for _ in 0..3 {
+                    f.skip_string()?; // catalog number, description, brand
+                }
+                f.take(15)?; // offset to the next block, 00 01 00, stitch bytes length
+                f.take(3)?; // 0A F6 00
+                let Some(body) = d.get(f.at..end) else {
+                    bail!("VP3 thread block is truncated")
+                };
+                f.at = end;
+                let s8 = |b: u8| b as i8 as f64;
+                let s16 = |a: u8, b: u8| i16::from_be_bytes([a, b]) as f64;
+                let mut i = 0;
+                // The thread was just cut: VP3 has no jump, so the record after
+                // a cut is the move to where sewing goes on, not a stitch.
+                let mut after_cut = false;
+                while i + 1 < body.len() {
+                    let (b0, b1) = (body[i], body[i + 1]);
+                    i += 2;
+                    if b0 != 0x80 {
+                        if std::mem::take(&mut after_cut) {
+                            bld.jump(s8(b0), s8(b1));
+                        } else {
+                            bld.stitch(s8(b0), s8(b1));
+                        }
+                        continue;
+                    }
+                    match b1 {
+                        // A long move: 16-bit deltas. Past what a needle sews in
+                        // one stitch, it's travel.
+                        0x01 => {
+                            let Some(w) = body.get(i..i + 4) else { break };
+                            i += 4;
+                            let (x, y) = (s16(w[0], w[1]), s16(w[2], w[3]));
+                            if std::mem::take(&mut after_cut) || x.abs() > 255.0 || y.abs() > 255.0
+                            {
+                                bld.jump(x, y);
+                            } else {
+                                bld.stitch(x, y);
+                            }
+                        }
+                        // A cut (the move after it comes next).
+                        0x03 => {
+                            bld.cut();
+                            after_cut = true;
+                        }
+                        _ => {} // 02: the long move ends
+                    }
+                }
+                Ok(whole > d.len())
+            })();
+            match read {
+                Ok(false) => {}
+                // Nothing read yet: not a VP3 that can be opened.
+                Err(e) if k == 0 => return Err(e),
+                // Cut short part way: what was read is kept, and it's said
+                // (as the other readers say it).
+                _ => {
+                    bld.note(
+                        "It ends in the middle of a thread's stitches: the file was cut short, so the end of the design is missing.",
+                    );
+                    break 'designs;
+                }
+            }
+            k += 1;
         }
+        // Another design: 00 03 00 and its length. (One longer than the
+        // file: cut short.)
+        if d.get(f.at..f.at + 3) != Some(&[0x00, 0x03, 0x00][..]) {
+            break;
+        }
+        let fits = d
+            .get(f.at + 3..f.at + 7)
+            .and_then(|b| usize::try_from(i32::from_be_bytes(b.try_into().ok()?)).ok())
+            .and_then(|n| (f.at + 7).checked_add(n))
+            .is_some_and(|end| end <= d.len());
+        if !fits {
+            bld.note(
+                "It ends in the middle of a thread's stitches: the file was cut short, so the end of the design is missing.",
+            );
+            break;
+        }
+        f.take(7)?;
     }
     // (A VP3 has no mark at its end: its blocks say how long they are.)
     let (blocks, notes) = bld.finish(&colors, false);
@@ -832,12 +884,6 @@ mod tests {
             assert_eq!(f.blocks.len(), 1, "{ext}");
             assert_eq!(f.blocks[0].runs.len(), 2, "{ext}: cut into two runs");
             assert!(f.notes.is_empty(), "{ext}: {:?}", f.notes);
-            if ext == "vp3" {
-                // (VP3's cut, 80 03, is written, but `read_vp3` reads it
-                // as a new run, not as a cut.)
-                assert!(bytes.windows(2).any(|w| w == [0x80, 0x03]));
-                continue;
-            }
             assert!(f.blocks[0].trims[1], "{ext}: the cut kept");
             // And a fixed copy from the file doctor keeps it too.
             let checked = super::super::repair::check(&bytes, ext).unwrap();
@@ -850,6 +896,165 @@ mod tests {
                 .count();
             assert!(cuts >= 1, "{ext}: the fixed copy's cut");
         }
+    }
+
+    /// The longest stitch in a file as read, units.
+    fn longest(f: &StitchFile) -> f64 {
+        f.blocks
+            .iter()
+            .flat_map(|b| &b.runs)
+            .flat_map(|r| r.windows(2).map(|w| w[0].dist(w[1])))
+            .fold(0.0, f64::max)
+    }
+
+    /// One thread of three runs, each cut before: the second 20 mm on from
+    /// the first (under VP3's 25.5 mm, where a long record is a stitch),
+    /// the third 1.6 mm on (a short record), each run of 2 mm stitches.
+    fn cut_and_moved() -> Design {
+        let run = |x0: f64| Run {
+            pts: (0..6).map(|k| P::new(x0 + k as f64 * 20.0, 0.0)).collect(),
+            trim_before: true,
+        };
+        Design {
+            name: "t".into(),
+            blocks: vec![Block {
+                color: [237, 23, 31],
+                runs: vec![run(0.0), run(300.0), run(416.0)],
+            }],
+            ..Design::default()
+        }
+    }
+
+    /// VP3 has no jump: after its cut (80 03) the next record is the move
+    /// to where sewing goes on, long or short, and the run after it is cut.
+    #[test]
+    fn a_vp3_cut_is_read_as_a_cut_and_the_move_after_it_as_travel() {
+        let d = cut_and_moved();
+        let bytes = more::write_vp3(&d);
+        let body = &bytes[bytes
+            .windows(3)
+            .position(|w| w == [0x0A, 0xF6, 0x00])
+            .unwrap()..];
+        // (The 20 mm move is a long record right after a cut, the 1.6 mm
+        // one a short record right after one.)
+        assert!(body.windows(4).any(|w| w == [0x80, 0x03, 0x80, 0x01]));
+        assert!(body.windows(4).any(|w| w == [0x80, 0x03, 16, 0]));
+        let f = read_stitch_file(&bytes, "vp3").unwrap();
+        assert_eq!(f.blocks.len(), 1);
+        assert_eq!(f.blocks[0].runs.len(), 3, "{:?}", f.blocks[0].runs);
+        assert_eq!(f.blocks[0].trims, [false, true, true]);
+        let starts: Vec<P> = f.blocks[0].runs.iter().map(|r| r[0]).collect();
+        for (got, want) in starts.iter().zip([0.0, 300.0, 416.0]) {
+            assert!(got.dist(P::new(want, 0.0)) < 0.6, "{starts:?}");
+        }
+        assert!(longest(&f) <= 20.5, "no move sewn: {}", longest(&f));
+        // The file doctor counts the cuts and its fixed copy keeps them.
+        let checked = super::super::repair::check(&bytes, "vp3").unwrap();
+        assert_eq!(checked.before.trims, 2, "{:?}", checked.before);
+        let again = read_stitch_file(&checked.write("vp3").unwrap(), "vp3").unwrap();
+        assert_eq!(again.blocks[0].trims.iter().filter(|t| **t).count(), 2);
+        assert!(longest(&again) <= 20.5);
+        // Placed into a design, the far run is cut before, and nothing
+        // sews across.
+        let mut doc = crate::document::Document::empty();
+        doc.place_stitch_file(&bytes, "vp3", "t", Default::default())
+            .unwrap();
+        let plan = doc.plan();
+        let runs: Vec<&crate::design::Run> = plan.blocks.iter().flat_map(|b| &b.runs).collect();
+        assert!(runs.len() >= 2 && runs[1..].iter().any(|r| r.trim_before));
+        let sewn = runs
+            .iter()
+            .flat_map(|r| r.pts.windows(2).map(|w| w[0].dist(w[1])))
+            .fold(0.0, f64::max);
+        assert!(sewn <= 20.5, "placed: {sewn}");
+    }
+
+    /// Where a VP3 that `write_vp3` wrote has its (one) design: the
+    /// design's 00 03 00, after the file's strings and its 32 header bytes.
+    fn vp3_design_at(b: &[u8]) -> usize {
+        let string = |at: usize| 2 + u16::from_be_bytes([b[at], b[at + 1]]) as usize;
+        let at = 6 + string(6) + 7;
+        let at = at + string(at) + 32 - 7;
+        assert_eq!(&b[at..at + 3], [0x00, 0x03, 0x00]);
+        at
+    }
+
+    /// A VP3 may hold several designs one after another, each with its own
+    /// center and thread blocks (a Pfaff machine's file held three, one
+    /// thread each): every one is read, not only the first.
+    #[test]
+    fn a_vp3_of_several_designs_reads_every_one() {
+        let one = |color: [u8; 3], x0: f64| Design {
+            name: "t".into(),
+            blocks: vec![Block {
+                color,
+                runs: vec![Run {
+                    pts: (0..6).map(|k| P::new(x0 + k as f64 * 20.0, 30.0)).collect(),
+                    trim_before: true,
+                }],
+            }],
+            ..Design::default()
+        };
+        let a = more::write_vp3(&one([237, 23, 31], -300.0));
+        let b = more::write_vp3(&one([10, 85, 163], 200.0));
+        let mut both = a.clone();
+        both.extend_from_slice(&b[vp3_design_at(&b)..]);
+        let f = read_stitch_file(&both, "vp3").unwrap();
+        assert!(f.notes.is_empty(), "{:?}", f.notes);
+        assert_eq!(
+            f.blocks.iter().map(|b| b.color).collect::<Vec<_>>(),
+            [[237, 23, 31], [10, 85, 163]]
+        );
+        // Each where its own design has it.
+        for (blk, x0) in f.blocks.iter().zip([-300.0, 200.0]) {
+            let pts: Vec<P> = blk.runs.iter().flatten().copied().collect();
+            for k in 0..6 {
+                let want = P::new(x0 + k as f64 * 20.0, 30.0);
+                assert!(
+                    pts.iter().any(|p| p.dist(want) < 0.6),
+                    "{want:?} in {pts:?}"
+                );
+            }
+        }
+        // One design reads as before; bytes after it that aren't a design
+        // are left alone.
+        let mut tail = a.clone();
+        tail.extend_from_slice(b"xxPP\x00\x03");
+        assert_eq!(read_stitch_file(&tail, "vp3").unwrap().blocks.len(), 1);
+        // A second design cut short keeps the first, and says so.
+        for n in [a.len() + 5, a.len() + 20, both.len() - 4] {
+            let f = read_stitch_file(&both[..n], "vp3").unwrap();
+            assert_eq!(f.blocks.len(), 1, "{n}");
+            assert_eq!(f.notes.len(), 1, "{n}: {:?}", f.notes);
+        }
+    }
+
+    /// A long record with no cut before it is a stitch, as it always was
+    /// (satins and long running stitches use them).
+    #[test]
+    fn a_long_vp3_stitch_with_no_cut_before_it_is_still_a_stitch() {
+        let d = Design {
+            name: "t".into(),
+            blocks: vec![Block {
+                color: [237, 23, 31],
+                runs: vec![Run {
+                    pts: vec![
+                        P::new(0.0, 0.0),
+                        P::new(20.0, 0.0),
+                        P::new(220.0, 0.0),
+                        P::new(240.0, 0.0),
+                    ],
+                    trim_before: true,
+                }],
+            }],
+            ..Design::default()
+        };
+        let bytes = more::write_vp3(&d);
+        assert!(bytes.windows(2).any(|w| w == [0x80, 0x01]));
+        let f = read_stitch_file(&bytes, "vp3").unwrap();
+        assert_eq!(f.blocks[0].runs.len(), 1);
+        assert_eq!(f.blocks[0].trims, [false]);
+        assert!((longest(&f) - 200.0).abs() < 0.6, "{}", longest(&f));
     }
 
     /// A cut before a move is written as it always was: the move carries it.

@@ -102,3 +102,24 @@ Based on upstream commit `61ab4aaf7ebbbdbd22d4a8482c8e79182693dda4`.
   `a_cut_with_no_move_is_kept_in_every_format`,
   `a_cut_before_a_move_writes_nothing_more` and
   `a_jef_header_counts_a_cut_with_no_move`.
+
+## 2026-11-28: VP3 cuts are read as cuts, and every design in a VP3
+
+- `src/formats/read.rs`: in a VP3, the cut (`80 03`, which `write_vp3`
+  and pyembroidery write) is read as a cut, and the record after it, short
+  or long, as the move to where sewing goes on. VP3 has no jump: writers
+  fold the travel after a cut into the next record. Before, the cut only
+  began a new run, unmarked, and the move was read as a stitch when it was
+  under 25.5 mm: a VP3 with a cut and a 20 mm move read back as one run with
+  a 20 mm stitch across, so opening it as a design, placing it into one or
+  checking it sewed that stitch. A long record with no cut before it is
+  still a stitch. `a_cut_with_no_move_is_kept_in_every_format` now covers
+  VP3 too; new tests
+  `a_vp3_cut_is_read_as_a_cut_and_the_move_after_it_as_travel` and
+  `a_long_vp3_stitch_with_no_cut_before_it_is_still_a_stitch`.
+- `src/formats/read.rs`: a VP3 may hold several designs one after another
+  (`00 03 00` and a length, each with its own center and thread blocks);
+  every one is read now, not only the first. A file saved by a Pfaff
+  machine held three, one thread each, and read as the first alone: 65 of
+  its 141 stitches. One cut short keeps the designs before it and says the
+  file was cut short. New test `a_vp3_of_several_designs_reads_every_one`.
