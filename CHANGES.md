@@ -102,3 +102,20 @@ Based on upstream commit `61ab4aaf7ebbbdbd22d4a8482c8e79182693dda4`.
   `a_cut_with_no_move_is_kept_in_every_format`,
   `a_cut_before_a_move_writes_nothing_more` and
   `a_jef_header_counts_a_cut_with_no_move`.
+
+## 2026-11-28: an appliqué's cover keeps its corner stitches under 7 mm
+
+- `src/stitch/satin.rs`: `rails_from_centerline_within(line, closed, width,
+  longest)`, rails along a centerline whose corners' mitre (up to twice the
+  half width, `MAX_MITRE`) is cut short so the stitch across a corner is at
+  most `longest`, never narrower than `width`. `rails_from_centerline` is
+  unchanged (it calls the same code with the full mitre).
+- `src/design.rs`: `applique_runs` builds the cover's rails with it, at the
+  satin split length (`defaults::SATIN_SPLIT`, 7 mm) less twice the cover's
+  pull compensation. The cover is never split, so before this a sharp
+  corner sewed stitches about twice the cover width: 12.2 mm on a 6 mm cover
+  at a star's point, 8.2 mm at 4 mm. Round outlines are unchanged; the
+  placement line and tack-down are unchanged. New tests
+  `an_applique_covers_stitches_stay_under_the_split_length_at_sharp_corners`,
+  `a_shortened_corner_still_covers_the_fabrics_edge` and
+  `a_rounded_applique_cover_is_as_before`.
