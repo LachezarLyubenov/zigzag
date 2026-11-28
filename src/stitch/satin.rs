@@ -11,6 +11,9 @@
 //! The column is sewn as one continuous path: underlay passes (center walk,
 //! contour, zigzag) followed by the top satin, with pull compensation and
 //! short stitches on the inside of tight curves.
+//
+// Modified for EmbroIQ, 2026-11-28: `rails_from_centerline_within`, rails
+// whose corners' mitre is cut short so no stitch there passes a length.
 
 use crate::geom::{FillRule, P, Polyline, cross, point_inside, polyline_length};
 use crate::params::underlay;
@@ -1312,6 +1315,23 @@ pub fn strip(r: &Rails, t0: f64, t1: f64) -> Rails {
 
 /// Rails for a satin of `width` along a single centerline.
 pub fn rails_from_centerline(line: &[P], closed: bool, width: f64) -> Rails {
+    rails_from_centerline_mitred(line, closed, width, MAX_MITRE)
+}
+
+/// How far out a corner's rails reach at most, as a share of the column's
+/// half width: a corner's stitch is at most this many times the width.
+const MAX_MITRE: f64 = 2.0;
+
+/// Rails for a satin of `width` along a single centerline whose corners'
+/// stitches are at most `longest` (units) across: a sharp corner's mitre,
+/// which otherwise reaches out to twice the width, is cut short there (an
+/// appliqué's cover, which is never split). Never narrower than `width`.
+pub fn rails_from_centerline_within(line: &[P], closed: bool, width: f64, longest: f64) -> Rails {
+    let mitre = if width > 0.0 { longest / width } else { MAX_MITRE };
+    rails_from_centerline_mitred(line, closed, width, mitre.clamp(1.0, MAX_MITRE))
+}
+
+fn rails_from_centerline_mitred(line: &[P], closed: bool, width: f64, max_mitre: f64) -> Rails {
     let mut base: Polyline = line.to_vec();
     if closed && base.len() > 2 {
         base.push(base[0]);
@@ -1362,7 +1382,7 @@ pub fn rails_from_centerline(line: &[P], closed: bool, width: f64) -> Rails {
         } else {
             (c[i] - c[i.saturating_sub(1)]).norm()
         };
-        let miter = (1.0 / t.dot(seg).abs().max(0.5)).min(2.0);
+        let miter = (1.0 / t.dot(seg).abs().max(0.5)).min(max_mitre);
         let nrm = t.perp() * (half * miter);
         let (pa, pb) = (c[i] + nrm, c[i] - nrm);
         if let (Some(&qa), Some(&qb)) = (a.last(), b.last()) {
