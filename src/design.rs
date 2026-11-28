@@ -10,6 +10,8 @@
 // stitches are written as they were digitized (a machine file placed into
 // the design), for the writer's ties. Shortening travel leaves objects sewn
 // as drawn (`Kind::Manual`) in their order.
+// Modified for EmbroIQ, 2026-11-28: an appliqué's cover keeps its corners'
+// stitches within the satin split length, pull compensation included.
 
 use crate::boolean;
 use crate::geom::{Bounds, FillRule, P, Polyline, dedupe, segment_inside};
@@ -2226,11 +2228,15 @@ fn applique_runs(rings: &[Polyline], shape: &Shape, opt: &PlanOptions) -> ShapeR
         lean: 0.0,
         even: p.satin_even(),
     };
+    // The cover is never split, so a sharp corner's stitch, which the
+    // mitre makes up to twice the width, is kept to what a satin is split
+    // at, pull compensation included (for EmbroIQ).
+    let longest = mm(defaults::SATIN_SPLIT) - 2.0 * cover_params.pull;
     let cover: Vec<Piece> = closed
         .iter()
         .map(|r| {
             Piece::fixed(satin::column(
-                &satin::rails_from_centerline(r, true, w),
+                &satin::rails_from_centerline_within(r, true, w, longest),
                 &cover_params,
             ))
         })
@@ -7094,6 +7100,102 @@ mod tests {
         let pes = crate::formats::pes::write_pes(&d);
         let back = crate::formats::read::read_stitch_file(&pes, "pes").unwrap();
         assert_eq!(back.blocks.len(), 3, "machine stops survive export");
+    }
+
+    /// The longest stitch in `d`'s block `k`, units.
+    fn longest_in(d: &Design, k: usize) -> f64 {
+        d.blocks[k]
+            .runs
+            .iter()
+            .flat_map(|r| r.pts.windows(2).map(|w| w[0].dist(w[1])))
+            .fold(0.0, f64::max)
+    }
+
+    /// Sharp-cornered rings, in units: a five-pointed star (36° points), a
+    /// thin triangle (about 30°), a triangle (60°) and a square.
+    fn sharp_rings() -> Vec<(&'static str, Polyline)> {
+        let pts = |v: &[(f64, f64)]| v.iter().map(|&(x, y)| P::new(x * 10.0, y * 10.0)).collect();
+        vec![
+            (
+                "star",
+                pts(&[
+                    (50.0, 5.0), (61.0, 39.0), (97.0, 39.0), (68.0, 60.0), (79.0, 95.0),
+                    (50.0, 74.0), (21.0, 95.0), (32.0, 60.0), (3.0, 39.0), (39.0, 39.0),
+                ]),
+            ),
+            ("thin", pts(&[(50.0, 5.0), (62.0, 90.0), (38.0, 90.0)])),
+            ("triangle", pts(&[(50.0, 10.0), (90.0, 85.0), (10.0, 85.0)])),
+            ("square", sq(200.0, 200.0, 600.0)),
+        ]
+    }
+
+    #[test]
+    fn an_applique_covers_stitches_stay_under_the_split_length_at_sharp_corners() {
+        // The cover is never split: a corner's stitch, which the mitre made
+        // up to twice the width (12.2 mm on a 6 mm cover at a star's point),
+        // is kept to 7 mm with its pull compensation (for EmbroIQ).
+        for (name, ring) in sharp_rings() {
+            for w in [1.5, 2.0, 3.0, 4.0, 5.0, 6.0] {
+                for pull in [None, Some(0.0), Some(0.3)] {
+                    let mut s = shape(fill(ring.clone()), Kind::Applique, [10, 20, 30]);
+                    s.params.width = Some(w);
+                    s.params.pull = pull;
+                    let d = plan("t", &[s], &PlanOptions::default());
+                    assert_eq!(d.blocks.len(), 3, "{name} {w}");
+                    let longest = longest_in(&d, 2);
+                    assert!(
+                        longest <= 70.0 + 1e-6,
+                        "{name}, {w} mm, pull {pull:?}: a {:.2} mm cover stitch",
+                        longest / 10.0
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_shortened_corner_still_covers_the_fabrics_edge() {
+        // The fabric is trimmed along the outline, so every bit of it must
+        // still have cover stitches crossing it at the corners.
+        for (name, ring) in sharp_rings() {
+            let mut s = shape(fill(ring.clone()), Kind::Applique, [10, 20, 30]);
+            s.params.width = Some(6.0);
+            let d = plan("t", &[s], &PlanOptions::default());
+            let segs: Vec<(P, P)> = d.blocks[2]
+                .runs
+                .iter()
+                .flat_map(|r| r.pts.windows(2).map(|w| (w[0], w[1])))
+                .collect();
+            let mut closed = ring.clone();
+            closed.push(ring[0]);
+            for p in crate::geom::resample_keep_corners(&closed, 5.0) {
+                let near = segs
+                    .iter()
+                    .map(|&(a, b)| {
+                        let ab = b - a;
+                        let t = ((p - a).dot(ab) / ab.dot(ab).max(1e-9)).clamp(0.0, 1.0);
+                        p.dist(a + ab * t)
+                    })
+                    .fold(f64::INFINITY, f64::min);
+                assert!(near < 3.0, "{name}: the edge at {p:?} is {near:.1} units from a stitch");
+            }
+        }
+    }
+
+    #[test]
+    fn a_rounded_applique_cover_is_as_before() {
+        // A circle has no corner: its cover is the same as an unshortened one.
+        let ring: Polyline = (0..72)
+            .map(|i| {
+                let a = f64::from(i) * std::f64::consts::TAU / 72.0;
+                P::new(500.0 + 300.0 * a.cos(), 500.0 + 300.0 * a.sin())
+            })
+            .collect();
+        let mut s = shape(fill(ring), Kind::Applique, [10, 20, 30]);
+        s.params.width = Some(6.0);
+        let d = plan("t", &[s], &PlanOptions::default());
+        let longest = longest_in(&d, 2);
+        assert!(longest < 66.0, "a 6 mm cover on a circle: {:.2} mm", longest / 10.0);
     }
 
     #[test]
