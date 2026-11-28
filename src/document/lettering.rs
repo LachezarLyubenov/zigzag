@@ -2,6 +2,10 @@
 //! or on an arc, and editable later. Stored as an ordinary SVG `<text>` (so
 //! Illustrator shows real, editable text) with its settings in a
 //! `data-tl-lettering` attribute.
+//
+// Modified for EmbroIQ, 2026-11-28: when a letter case is applied, the text as
+// typed is recorded beside the settings and read back, so switching back to
+// "as typed" restores it. Nothing else changes.
 
 use super::{Document, xml_escape};
 use crate::geom::{Affine, P, affine_inv, affine_mul};
@@ -413,6 +417,9 @@ impl TextSpec {
         }
         if self.case != Case::AsTyped {
             s.push_str(&format!(";case={}", self.case.name()));
+            // The text as typed, since the element holds it with the case
+            // applied (percent-encoded: it may hold `;` and newlines).
+            s.push_str(&format!(";typed={}", pct(&self.text)));
         }
         if self.path.is_some() {
             s.push_str(&format!(
@@ -958,8 +965,17 @@ fn lettering_of(n: roxmltree::Node, s: &crate::svg::Shape) -> Option<TextSpec> {
         }
         spec.path = Some(p);
     }
-    // Case was applied when set; what's stored is the set text. Keep
-    // the setting but show the text as it is.
+    // Case was applied when set; the element holds the set text. The text
+    // as typed is recorded beside it: use it while it still sets to what's
+    // there (text changed in another app keeps what that app wrote).
+    if let Some(typed) = data
+        .split(';')
+        .find_map(|kv| kv.strip_prefix("typed="))
+        .map(unpct)
+        && spec.case.apply(&typed) == spec.text
+    {
+        spec.text = typed;
+    }
     Some(spec)
 }
 
@@ -1215,14 +1231,24 @@ mod tests {
         // about (6 + 7.2) × 0.9 = 11.9 mm tall.
         assert!((b.height() - 119.0).abs() < 12.0, "{}", b.height());
         let back = d.lettering(i).unwrap();
-        assert_eq!(back.text, "CAMP\nFIRE", "case applied, lines kept");
+        assert_eq!(back.text, "camp\nfire", "typed text kept, lines kept");
+        assert_eq!(back.lines(), vec!["CAMP", "FIRE"], "set with the case");
         assert_eq!(back.align, Align::Left);
         assert_eq!(back.case, Case::Upper);
         assert!((back.h_scale - 120.0).abs() < 1e-9 && (back.v_scale - 90.0).abs() < 1e-9);
         assert!((back.leading - 1.2).abs() < 1e-9);
         let saved = d.to_svg().unwrap();
         let e = Document::from_svg(&saved, "t", None).unwrap();
-        assert_eq!(e.lettering(0).unwrap().text, "CAMP\nFIRE");
+        assert_eq!(e.lettering(0).unwrap().text, "camp\nfire");
+        assert!(saved.contains(">CAMP</tspan>"), "{saved}");
+        // Back to as typed: the typed text, not the capitals.
+        let typed = TextSpec {
+            case: Case::AsTyped,
+            ..back.clone()
+        };
+        d.set_lettering(i, &typed).unwrap();
+        assert_eq!(d.lettering(i).unwrap().text, "camp\nfire");
+        assert!(d.to_svg().unwrap().contains(">camp</tspan>"));
         assert_eq!(Case::Title.apply("hello big WORLD"), "Hello Big World");
     }
 

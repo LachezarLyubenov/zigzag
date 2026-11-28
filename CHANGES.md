@@ -65,3 +65,16 @@ Based on upstream commit `61ab4aaf7ebbbdbd22d4a8482c8e79182693dda4`.
   someone digitized them; a placed machine file's pieces in one thread
   were sewn in another order (`[0, 2, 4, 3, 1]` for five far apart).
   New test `a_placed_file_sews_in_its_own_order` (also with 320 pieces).
+
+## 2026-11-28: lettering keeps the typed text when a letter case is applied
+
+- `src/document/lettering.rs`: when a lettering object's case isn't As
+  typed, its settings also hold `typed=`, the text as typed
+  (percent-encoded). Reading it back, the typed text is the object's text
+  if setting it in the object's case gives the text the element holds;
+  otherwise the element's text wins, as before. As typed writes nothing new.
+  The test `lines_alignment_scale_and_case_round_trip` now expects the
+  typed text back.
+- `src/document/glyphs.rs`: glyph boxes and carets are matched against the
+  text as set (case applied). New test
+  `glyphs_follow_the_text_as_set_in_its_case`.
