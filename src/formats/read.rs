@@ -796,6 +796,104 @@ mod tests {
         }
     }
 
+    /// Two runs that touch, the second cut before: a cut with no move.
+    fn touching() -> Design {
+        let run = |pts: &[(f64, f64)]| Run {
+            pts: pts.iter().map(|&(x, y)| P::new(x, y)).collect(),
+            trim_before: true,
+        };
+        Design {
+            name: "t".into(),
+            blocks: vec![Block {
+                color: [237, 23, 31],
+                runs: vec![
+                    run(&[(-200.0, 0.0), (-100.0, 30.0), (0.0, 0.0)]),
+                    run(&[(0.0, 0.0), (100.0, -30.0), (200.0, 0.0)]),
+                ],
+            }],
+            ..Design::default()
+        }
+    }
+
+    /// Every format keeps a cut that sewing goes on from with no move
+    /// between (PES and JEF once left it out, having nothing to flag).
+    #[test]
+    fn a_cut_with_no_move_is_kept_in_every_format() {
+        let d = touching();
+        for (ext, bytes) in [
+            ("pes", pes::write_pes(&d)),
+            ("pec", pes::write_pec_file(&d)),
+            ("dst", dst::write_dst(&d)),
+            ("exp", more::write_exp(&d)),
+            ("jef", more::write_jef(&d)),
+            ("vp3", more::write_vp3(&d)),
+        ] {
+            let f = read_stitch_file(&bytes, ext).unwrap_or_else(|e| panic!("{ext}: {e}"));
+            assert_eq!(f.blocks.len(), 1, "{ext}");
+            assert_eq!(f.blocks[0].runs.len(), 2, "{ext}: cut into two runs");
+            assert!(f.notes.is_empty(), "{ext}: {:?}", f.notes);
+            if ext == "vp3" {
+                // (VP3's cut, 80 03, is written, but `read_vp3` reads it
+                // as a new run, not as a cut.)
+                assert!(bytes.windows(2).any(|w| w == [0x80, 0x03]));
+                continue;
+            }
+            assert!(f.blocks[0].trims[1], "{ext}: the cut kept");
+            // And a fixed copy from the file doctor keeps it too.
+            let checked = super::super::repair::check(&bytes, ext).unwrap();
+            let again = read_stitch_file(&checked.write(ext).unwrap(), ext).unwrap();
+            let cuts = again
+                .blocks
+                .iter()
+                .flat_map(|b| &b.trims)
+                .filter(|t| **t)
+                .count();
+            assert!(cuts >= 1, "{ext}: the fixed copy's cut");
+        }
+    }
+
+    /// A cut before a move is written as it always was: the move carries it.
+    #[test]
+    fn a_cut_before_a_move_writes_nothing_more() {
+        let d = sample();
+        let jef = more::write_jef(&d);
+        assert!(!jef.windows(4).any(|w| w == [0x80, 0x02, 0, 0]));
+        let pes = pes::write_pes(&d);
+        let k = pec_stitch_block(&pes);
+        assert!(!pes[k..].windows(4).any(|w| w == [0xA0, 0x00, 0xA0, 0x00]));
+        // (The cut with no move is the only change.)
+        let pes = pes::write_pes(&touching());
+        let k = pec_stitch_block(&pes);
+        assert_eq!(
+            pes[k..]
+                .windows(4)
+                .filter(|w| *w == [0xA0, 0x00, 0xA0, 0x00])
+                .count(),
+            1
+        );
+    }
+
+    /// JEF's header counts what its body holds, the three jumps of a cut too.
+    #[test]
+    fn a_jef_header_counts_a_cut_with_no_move() {
+        for d in [sample(), touching()] {
+            let f = more::write_jef(&d);
+            let offset = i32::from_le_bytes(f[0..4].try_into().unwrap()) as usize;
+            let header = i32::from_le_bytes(f[28..32].try_into().unwrap()) as usize;
+            let (mut k, mut points) = (offset, 1);
+            while !(f[k] == 0x80 && f[k + 1] == 0x10) {
+                if f[k] == 0x80 {
+                    points += 2;
+                    k += 4;
+                } else {
+                    points += 1;
+                    k += 2;
+                }
+            }
+            assert_eq!(header, points);
+        }
+    }
+
     /// Where the PEC stitch block starts in a PES file.
     fn pec_stitch_block(pes: &[u8]) -> usize {
         let g = i32le(pes, 8).unwrap() as usize + 512;

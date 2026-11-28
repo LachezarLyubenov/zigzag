@@ -1,7 +1,11 @@
 //! More machine formats: Melco/Bernina EXP, Janome JEF and Husqvarna/Pfaff VP3.
 //! Byte layouts ported from pyembroidery (MIT License, Copyright (c) 2018 Tatarize).
+//
+// Modified for EmbroIQ, 2026-11-28: in JEF a cut that no move follows is written
+// as three jumps of nothing, instead of being left out.
 
 use super::jef_data::JEF_PALETTE;
+use super::read::JUMPS_FOR_TRIM;
 use super::{Cmd, ExportOptions, Op, StreamOptions, color_distance, commands, stream_bounds};
 use crate::design::Design;
 
@@ -78,6 +82,15 @@ fn jef_hoop(w: i64, h: i64) -> i32 {
     }
 }
 
+/// A cut that sewing goes on from with no move between (two objects that
+/// touch). JEF has no cut of its own: machines cut on jumps, and a cut
+/// before a move needs nothing more. This one is written as three jumps of
+/// nothing (pyembroidery's command trim, and what `read_jef` reads as a cut,
+/// `JUMPS_FOR_TRIM`), or the machine would sew on uncut.
+fn jef_cut_alone(cmds: &[Cmd], i: usize) -> bool {
+    cmds[i].op == Op::Trim && cmds.get(i + 1).is_some_and(|n| n.op == Op::Stitch)
+}
+
 /// Janome JEF.
 pub fn write_jef(d: &Design) -> Vec<u8> {
     write_jef_with(d, &ExportOptions::default())
@@ -101,9 +114,11 @@ pub fn write_jef_with(d: &Design, opt: &ExportOptions) -> Vec<u8> {
     i32le(&mut f, colors as i64);
     let points: i64 = 1 + cmds
         .iter()
-        .map(|c| match c.op {
+        .enumerate()
+        .map(|(i, c)| match c.op {
             Op::Stitch => 1,
             Op::Jump | Op::ColorChange => 2,
+            Op::Trim if jef_cut_alone(&cmds, i) => 2 * JUMPS_FOR_TRIM as i64,
             _ => 0,
         })
         .sum::<i64>();
@@ -135,12 +150,18 @@ pub fn write_jef_with(d: &Design, opt: &ExportOptions) -> Vec<u8> {
     for _ in 0..palette.len() {
         i32le(&mut f, 0x0D);
     }
-    for (dx, dy, op) in deltas(&cmds) {
+    for (i, (dx, dy, op)) in deltas(&cmds).enumerate() {
         match op {
             Op::Stitch => f.extend_from_slice(&[dx as u8, (-dy) as u8]),
             Op::ColorChange => f.extend_from_slice(&[0x80, 0x01, dx as u8, (-dy) as u8]),
             Op::Jump => f.extend_from_slice(&[0x80, 0x02, dx as u8, (-dy) as u8]),
-            Op::Trim => {}
+            Op::Trim => {
+                if jef_cut_alone(&cmds, i) {
+                    for _ in 0..JUMPS_FOR_TRIM {
+                        f.extend_from_slice(&[0x80, 0x02, 0, 0]);
+                    }
+                }
+            }
             Op::End => break,
         }
     }

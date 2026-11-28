@@ -1527,6 +1527,110 @@ mod tests {
     }
 
     #[test]
+    fn trim_and_stop_can_override_a_group_and_roundtrip() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100">
+          <rect id="loose" x="0" y="40" width="10" height="10" fill="#123456"/>
+          <g id="Gold_trim_stop">
+            <path id="first_fill" fill="#123456" d="M10 10 H20 V20 H10 Z"/>
+            <path id="second_fill" fill="#123456" d="M30 10 H40 V20 H30 Z"/>
+          </g>
+          <g id="lines_stroke.trim_stroke.stop">
+            <path id="line" d="M45 0 H55" fill="none" stroke="#abcdef"/>
+            <rect id="both" x="60" y="0" width="10" height="10" fill="#123456" stroke="#abcdef"/>
+          </g>
+        </svg>"##;
+        use crate::svg::Part::{Fill, Stroke};
+        let at = |d: &Document, name: &str, part| {
+            d.shapes
+                .iter()
+                .position(|s| {
+                    crate::svg::name_words(&s.id).first().map(String::as_str) == Some(name)
+                        && s.part == part
+                })
+                .unwrap_or_else(|| panic!("{name} {part:?}"))
+        };
+        let flags = |d: &Document, name: &str, part| {
+            let p = &d.shapes[at(d, name, part)].params;
+            (p.trim, p.stop)
+        };
+        let mut d = Document::from_svg(svg, "t", None).unwrap();
+        assert_eq!(d.shapes.len(), 6);
+        let on = (Some(true), Some(true));
+        assert_eq!(flags(&d, "loose", Fill), (None, None));
+        assert_eq!(flags(&d, "first", Fill), on);
+        assert_eq!(flags(&d, "second", Fill), on);
+        assert_eq!(flags(&d, "line", Stroke), on);
+        assert_eq!(flags(&d, "both", Fill), (None, None));
+        assert_eq!(flags(&d, "both", Stroke), on);
+        // Off is kept only where a group turns the setting on.
+        let off = (Some(false), Some(false));
+        for (name, part, expected) in [
+            ("loose", Fill, (None, None)),
+            ("first", Fill, off),
+            ("line", Stroke, off),
+            ("both", Fill, (None, None)),
+            ("both", Stroke, off),
+        ] {
+            let i = at(&d, name, part);
+            let s = &mut d.shapes[i];
+            s.params.trim = s.trim_setting(false);
+            s.params.stop = s.stop_setting(false);
+            assert_eq!((s.params.trim, s.params.stop), expected, "{name} {part:?}");
+        }
+        d.sync().unwrap();
+        let again = Document::from_svg(&d.to_svg().unwrap(), "t", None).unwrap();
+        let again = Document::from_svg(&again.to_svg().unwrap(), "t", None).unwrap();
+        for d in [&d, &again] {
+            assert_eq!(flags(d, "loose", Fill), (None, None));
+            assert_eq!(flags(d, "first", Fill), off);
+            assert_eq!(flags(d, "second", Fill), on);
+            assert_eq!(flags(d, "line", Stroke), off);
+            assert_eq!(flags(d, "both", Fill), (None, None));
+            assert_eq!(flags(d, "both", Stroke), off);
+        }
+        let id = |d: &Document, name: &str, part| d.shapes[at(d, name, part)].id.clone();
+        assert!(
+            !id(&again, "loose", Fill).contains("=0"),
+            "{}",
+            id(&again, "loose", Fill)
+        );
+        // A stroke-only element whose group sets its stroke says so too.
+        let line = id(&again, "line", Stroke);
+        assert!(
+            line.contains("stroke.trim=0") && line.contains("stroke.stop=0"),
+            "{line}"
+        );
+        // Off set by hand where no group turns it on isn't written.
+        let i = at(&again, "loose", Fill);
+        let mut d = again;
+        d.shapes[i].params.trim = Some(false);
+        d.shapes[i].params.stop = Some(false);
+        d.sync().unwrap();
+        assert!(!id(&d, "loose", Fill).contains("=0"));
+        let d = Document::from_svg(&d.to_svg().unwrap(), "t", None).unwrap();
+        assert_eq!(flags(&d, "loose", Fill), (None, None));
+    }
+
+    #[test]
+    fn a_stop_from_a_group_turned_off_is_not_sewn() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100">
+          <g id="Stop_sign">
+            <path id="first_fill" fill="#123456" d="M10 10 H20 V20 H10 Z"/>
+            <path id="second_fill" fill="#123456" d="M30 10 H40 V20 H30 Z"/>
+          </g>
+        </svg>"##;
+        let mut d = Document::from_svg(svg, "t", None).unwrap();
+        // A stop after the first; the last has nothing after it to stop for.
+        assert_eq!(d.plan().blocks.len(), 2);
+        let first = d.plan().sew_order[0];
+        let s = &mut d.shapes[first];
+        s.params.stop = s.stop_setting(false);
+        d.sync().unwrap();
+        let again = Document::from_svg(&d.to_svg().unwrap(), "t", None).unwrap();
+        assert_eq!(again.plan().blocks.len(), 1);
+    }
+
+    #[test]
     fn trim_before_off_only_overrides_an_inherited_cut() {
         let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100">
           <rect id="ungrouped_trimbefore" x="0" y="0" width="10" height="10" fill="#123456"/>

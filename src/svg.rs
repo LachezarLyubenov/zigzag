@@ -4,6 +4,10 @@
 // Modified for EmbroIQ, 2026-11-27: an import stops with an error once its
 // curves flatten into more than `MAX_IMPORT_POINTS` points, rather than
 // using gigabytes on an SVG with huge coordinates. Nothing else changes.
+//
+// Modified for EmbroIQ, 2026-11-28: `Shape::trim_setting` and `stop_setting`
+// keep an explicit off setting where a group turns trim or stop on, as
+// `trim_before_setting` already does for trim before.
 
 use crate::geom::{FillRule, P, Polyline, flatten_cubic, flatten_quad};
 use crate::params::{Kind, Params};
@@ -122,6 +126,22 @@ impl Shape {
 
     /// Only keep an explicit off setting when a group would turn it on.
     pub fn trim_before_setting(&self, on: bool) -> Option<bool> {
+        self.flag_setting(on, |p| p.trim_before)
+    }
+
+    /// Trim after, as `trim_before_setting`: off is kept (and saved as
+    /// `trim=0`) only where a group turns it on.
+    pub fn trim_setting(&self, on: bool) -> Option<bool> {
+        self.flag_setting(on, |p| p.trim)
+    }
+
+    /// Stop after, as `trim_before_setting`: off is kept (and saved as
+    /// `stop=0`) only where a group turns it on.
+    pub fn stop_setting(&self, on: bool) -> Option<bool> {
+        self.flag_setting(on, |p| p.stop)
+    }
+
+    fn flag_setting(&self, on: bool, flag: fn(&Params) -> Option<bool>) -> Option<bool> {
         if on {
             return Some(true);
         }
@@ -129,10 +149,10 @@ impl Shape {
             self.groups
                 .iter()
                 .rev()
-                .find_map(|id| Params::parse(id).trim_before)
+                .find_map(|id| flag(&Params::parse(id)))
         };
         let inherited = if self.part == Part::Stroke {
-            self.inherited_stroke_trim_before().or_else(base)
+            self.inherited_stroke_flag(flag).or_else(base)
         } else {
             base()
         };
@@ -141,10 +161,15 @@ impl Shape {
 
     /// A stroke-specific group setting takes precedence over plain tokens.
     pub(crate) fn inherited_stroke_trim_before(&self) -> Option<bool> {
+        self.inherited_stroke_flag(|p| p.trim_before)
+    }
+
+    /// The nearest group's stroke-specific (`stroke.`) value of a setting.
+    pub(crate) fn inherited_stroke_flag(&self, flag: fn(&Params) -> Option<bool>) -> Option<bool> {
         self.groups
             .iter()
             .rev()
-            .find_map(|id| stroke_only(id).trim_before)
+            .find_map(|id| flag(&stroke_only(id)))
     }
 }
 

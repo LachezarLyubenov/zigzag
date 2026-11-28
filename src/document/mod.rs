@@ -9,7 +9,8 @@
 //
 // Modified for EmbroIQ, 2026-11-28: tests that a placed machine file sewn as
 // digitized keeps its ties and gains none, and sews in its own order.
-// Nothing else changes.
+// Modified for EmbroIQ, 2026-11-28: trim and stop turned off on an object are
+// saved where a group turns them on (`trim=0`, `stop=0`), as trim before is.
 
 use crate::formats::Lock;
 use crate::geom::P;
@@ -1069,6 +1070,8 @@ impl Document {
                         .params
                         .trim_before
                         .and_then(|on| s.trim_before_setting(on)),
+                    trim: s.params.trim.and_then(|on| s.trim_setting(on)),
+                    stop: s.params.stop.and_then(|on| s.stop_setting(on)),
                     ..s.params.clone()
                 }
             };
@@ -1091,14 +1094,18 @@ impl Document {
                 } else {
                     // Even a stroke-only element needs a stroke-specific
                     // override if a group supplies one.
-                    let stroke_trim = stroke
-                        .is_some_and(|i| self.shapes[i].inherited_stroke_trim_before().is_some());
+                    let line = stroke.map(|i| &self.shapes[i]);
+                    let stroke_trim_before =
+                        line.is_some_and(|s| s.inherited_stroke_trim_before().is_some());
+                    let stroke_trim =
+                        line.is_some_and(|s| s.inherited_stroke_flag(|p| p.trim).is_some());
+                    let stroke_stop =
+                        line.is_some_and(|s| s.inherited_stroke_flag(|p| p.stop).is_some());
                     tokens.extend(toks.into_iter().map(|t| {
-                        if stroke_trim && t.starts_with("trimbefore=") {
-                            format!("stroke.{t}")
-                        } else {
-                            t
-                        }
+                        let prefix = (stroke_trim_before && t.starts_with("trimbefore="))
+                            || (stroke_trim && (t == "trim" || t.starts_with("trim=")))
+                            || (stroke_stop && (t == "stop" || t.starts_with("stop=")));
+                        if prefix { format!("stroke.{t}") } else { t }
                     }));
                 }
             }

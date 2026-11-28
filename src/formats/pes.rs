@@ -2,6 +2,9 @@
 //!
 //! Byte layout ported from pyembroidery's PesWriter/PecWriter/PecGraphics
 //! (MIT License, Copyright (c) 2018 Tatarize).
+//
+// Modified for EmbroIQ, 2026-11-28: a cut that no move follows is written as a
+// move of nothing flagged as a cut, instead of being left out.
 
 use super::pec_data::PEC_ICON_BLANK;
 use super::{
@@ -340,7 +343,7 @@ fn pec_encode(f: &mut Vec<u8>, cmds: &[Cmd]) {
     let mut jumping = true;
     let mut init = true;
     let (mut xx, mut yy) = (0i64, 0i64);
-    for c in cmds {
+    for (i, c) in cmds.iter().enumerate() {
         let dx = c.x.round() as i64 - xx;
         let dy = c.y.round() as i64 - yy;
         xx += dx;
@@ -372,7 +375,17 @@ fn pec_encode(f: &mut Vec<u8>, cmds: &[Cmd]) {
                 f.extend_from_slice(&[0xFE, 0xB0, if color_two { 2 } else { 1 }]);
                 color_two = !color_two;
             }
-            Op::Trim => {}
+            // PEC cuts on a move flagged as a cut (every jump but the first
+            // is written so). A cut sewing goes on from, with no move
+            // between (two objects that touch), is a move of nothing
+            // flagged as a cut, or the machine would sew on uncut.
+            Op::Trim => {
+                if cmds.get(i + 1).is_some_and(|n| n.op == Op::Stitch) {
+                    jumping = true;
+                    pec_value(f, 0, true, TRIM_CODE);
+                    pec_value(f, 0, true, TRIM_CODE);
+                }
+            }
             Op::End => {
                 f.push(0xFF);
                 break;

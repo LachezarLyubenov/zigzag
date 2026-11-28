@@ -78,3 +78,27 @@ Based on upstream commit `61ab4aaf7ebbbdbd22d4a8482c8e79182693dda4`.
 - `src/document/glyphs.rs`: glyph boxes and carets are matched against the
   text as set (case applied). New test
   `glyphs_follow_the_text_as_set_in_its_case`.
+
+## 2026-11-28: trim and stop can be turned off under a group, and PES and JEF keep a cut with no move
+
+- `src/svg.rs`: `Shape::trim_setting` and `Shape::stop_setting`, as
+  `trim_before_setting`: off is kept only where a group turns the setting
+  on. The three share `flag_setting` and `inherited_stroke_flag`.
+- `src/params.rs`: `tokens` writes trim and stop set off as `trim=0` and
+  `stop=0`, which `parse` already read.
+- `src/document/mod.rs`: saving an object passes its trim and stop through
+  those, as it does trim before, so a file without such groups saves byte for
+  byte as before; a stroke-only element writes them with `stroke.` where a
+  group sets its stroke's.
+- `src/formats/pes.rs`: a cut that stitches follow with no move between (two
+  objects that touch, cut after the first) is written as a move of nothing
+  flagged as a cut. It was left out, so the machine sewed on.
+- `src/formats/more.rs`: in JEF the same cut is three jumps of nothing
+  (pyembroidery's command trim, which `read_jef` reads as a cut), counted in
+  the header.
+- New tests `trim_and_stop_turned_off_are_written_and_read_back`,
+  `trim_and_stop_can_override_a_group_and_roundtrip`,
+  `a_stop_from_a_group_turned_off_is_not_sewn`,
+  `a_cut_with_no_move_is_kept_in_every_format`,
+  `a_cut_before_a_move_writes_nothing_more` and
+  `a_jef_header_counts_a_cut_with_no_move`.

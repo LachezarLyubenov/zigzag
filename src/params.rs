@@ -44,11 +44,17 @@
 //!   en=T       end sewing at this point of the outline
 //!   trimbefore cut before this object (if a thread is running); trimbefore=0
 //!              overrides an inherited request and leaves automatic planning
-//!   trim       cut the thread after this object
-//!   stop       pause the machine after this object (add foam, trim appliqué)
+//!   trim       cut the thread after this object (trim=0 overrides an
+//!              inherited request)
+//!   stop       pause the machine after this object (add foam, trim appliqué;
+//!              stop=0 overrides an inherited request)
 //! A `stroke.` prefix (e.g. `stroke.run`) applies a token only to the stroke of
 //! an element that has both a fill and a stroke; that element's unprefixed
 //! tokens are its fill's alone.
+//
+// Modified for EmbroIQ, 2026-11-28: `tokens` writes trim and stop turned off as
+// `trim=0` and `stop=0` (which `parse` already reads), so an object can turn
+// off what one of its groups turns on.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -720,11 +726,17 @@ impl Params {
         if let Some(on) = self.trim_before {
             t.push(format!("trimbefore={}", u8::from(on)));
         }
-        if self.trim == Some(true) {
-            t.push("trim".into());
+        // (Off is written only when it's set: `Shape::trim_setting` and
+        // `stop_setting` set it only where a group turns the setting on.)
+        match self.trim {
+            Some(true) => t.push("trim".into()),
+            Some(false) => t.push("trim=0".into()),
+            None => {}
         }
-        if self.stop == Some(true) {
-            t.push("stop".into());
+        match self.stop {
+            Some(true) => t.push("stop".into()),
+            Some(false) => t.push("stop=0".into()),
+            None => {}
         }
         if self.hide == Some(true) {
             t.push("hide=1".into());
@@ -928,6 +940,19 @@ pub fn decode_illustrator_id(id: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn trim_and_stop_turned_off_are_written_and_read_back() {
+        let p = Params {
+            trim: Some(false),
+            stop: Some(false),
+            ..Params::default()
+        };
+        assert_eq!(p.tokens(), ["trim=0", "stop=0"]);
+        assert_eq!(Params::parse(&p.tokens().join("_")), p);
+        assert_eq!(Params::parse_part("stroke.trim=0_stroke.stop=0", true), p);
+        assert_eq!(crate::svg::name_words("name_trim=0_stop=0"), ["name"]);
+    }
+
     #[test]
     fn trim_before_is_a_distinct_id_token() {
         assert_eq!(Params::parse("trim_before_photo").trim_before, None);
