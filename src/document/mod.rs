@@ -7,8 +7,9 @@
 //! anything. Document-wide settings live in a `data-zigzag` attribute on
 //! the root `<svg>`. Everything else in the file is preserved byte for byte.
 //
-// Modified for EmbroIQ, 2026-11-28: a test that a placed machine file sewn
-// as digitized keeps its ties and gains none. Nothing else changes.
+// Modified for EmbroIQ, 2026-11-28: tests that a placed machine file sewn as
+// digitized keeps its ties and gains none, and sews in its own order.
+// Nothing else changes.
 
 use crate::formats::Lock;
 use crate::geom::P;
@@ -2148,6 +2149,69 @@ mod tests {
 
     fn sample_pes() -> Vec<u8> {
         crate::formats::pes::write_pes(&sample_design())
+    }
+
+    /// A machine file of one thread, a run (cut before it) at each x, mm.
+    fn one_thread_file(xs: &[f64]) -> Vec<u8> {
+        use crate::design::{Block, Design, Run};
+        let runs = xs
+            .iter()
+            .map(|&x| Run {
+                pts: (0..6)
+                    .map(|k| P::new(x * 10.0 + k as f64 * 12.0, 0.0))
+                    .collect(),
+                trim_before: true,
+            })
+            .collect();
+        crate::formats::pes::write_pes(&Design {
+            name: "order".into(),
+            blocks: vec![Block {
+                color: [237, 23, 31],
+                runs,
+            }],
+            ..Design::default()
+        })
+    }
+
+    /// Where each run of a plan starts, x in mm, in the order sewn.
+    fn run_starts(d: &crate::design::Design) -> Vec<f64> {
+        d.blocks
+            .iter()
+            .flat_map(|b| &b.runs)
+            .map(|r| r.pts[0].x / 10.0)
+            .collect()
+    }
+
+    #[test]
+    fn a_placed_file_sews_in_its_own_order() {
+        // Far apart, in an order shortening travel would change.
+        let xs = [-42.0, 37.0, -27.0, 27.0, -17.0];
+        let mut d = Document::empty();
+        let added = d
+            .place_stitch_file(&one_thread_file(&xs), "pes", "order", Placement::default())
+            .unwrap();
+        assert_eq!(added.len(), xs.len());
+        let plan = d.plan();
+        assert_eq!(plan.sew_order, (0..xs.len()).collect::<Vec<_>>());
+        let at = run_starts(&plan);
+        let off = at[0] - xs[0];
+        assert!(
+            at.iter().zip(xs).all(|(a, x)| (a - x - off).abs() < 0.05),
+            "every run where it was, in order: {at:?}"
+        );
+        // So does one of more runs than shortening travel works out exactly.
+        let many: Vec<f64> = (0..320)
+            .map(|k| ((k * 137) % 320) as f64 * 0.25 - 40.0)
+            .collect();
+        let mut d = Document::empty();
+        d.place_stitch_file(
+            &one_thread_file(&many),
+            "pes",
+            "order",
+            Placement::default(),
+        )
+        .unwrap();
+        assert_eq!(d.plan().sew_order, (0..many.len()).collect::<Vec<_>>());
     }
 
     #[test]

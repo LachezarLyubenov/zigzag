@@ -59,3 +59,9 @@ Based on upstream commit `61ab4aaf7ebbbdbd22d4a8482c8e79182693dda4`.
   `a_tie_off_is_left_out_before_a_cut_a_change_of_thread_and_the_end`,
   `a_tie_too_short_to_be_written_is_no_tie` and
   `a_placed_file_sewn_as_digitized_keeps_its_ties_and_gains_none`.
+- `src/design.rs`: shortening travel leaves objects sewn as drawn
+  (`Kind::Manual`) where they are, as it does an object with a start or
+  end point. Their stitches, and so the order of them, are exactly as
+  someone digitized them; a placed machine file's pieces in one thread
+  were sewn in another order (`[0, 2, 4, 3, 1]` for five far apart).
+  New test `a_placed_file_sews_in_its_own_order` (also with 320 pieces).

@@ -8,7 +8,8 @@
 //
 // Modified for EmbroIQ, 2026-11-28: `Design::as_digitized`, the shapes whose
 // stitches are written as they were digitized (a machine file placed into
-// the design), for the writer's ties. Planning is unchanged.
+// the design), for the writer's ties. Shortening travel leaves objects sewn
+// as drawn (`Kind::Manual`) in their order.
 
 use crate::boolean;
 use crate::geom::{Bounds, FillRule, P, Polyline, dedupe, segment_inside};
@@ -3111,8 +3112,10 @@ const TOUR_MAX: usize = 300;
 /// [`sew_order`]'s cap order does; and the first of a stretch stays first.
 /// An object that says where it begins or ends, cuts or stops after it,
 /// sews more than one thread, is a satin column sewn as one satin with its
-/// neighbours, is turned off or has no geometry stays where it is and
-/// ends the stretch. Traced artwork lists a color's small pieces in the
+/// neighbours, is sewn as drawn ([`Kind::Manual`]: its stitches, and so
+/// where they go after one another, are exactly as someone digitized
+/// them, as in a machine file placed into the design), is turned off or
+/// has no geometry stays where it is and ends the stretch. Traced artwork lists a color's small pieces in the
 /// tracer's order, which jumps between them.
 fn shorten_travel(shapes: &[Shape], order: &mut [usize]) {
     let bounds: Vec<Bounds> = shapes
@@ -3123,6 +3126,7 @@ fn shorten_travel(shapes: &[Shape], order: &mut [usize]) {
         let s = &shapes[i];
         let p = &s.params;
         p.kind != Some(Kind::Skip)
+            && p.kind != Some(Kind::Manual)
             && p.start.is_none()
             && p.end.is_none()
             && p.trim != Some(true)
