@@ -44,6 +44,8 @@
 //!   en=T       end sewing at this point of the outline
 //!   trimbefore cut before this object (if a thread is running); trimbefore=0
 //!              overrides an inherited request and leaves automatic planning
+//!   jumpbefore come to this object with a jump and no cut, as a machine file
+//!              moves (never sewn across, never cut unless a cut is asked for)
 //!   trim       cut the thread after this object (trim=0 overrides an
 //!              inherited request)
 //!   stop       pause the machine after this object (add foam, trim appliqué;
@@ -55,6 +57,9 @@
 // Modified for EmbroIQ, 2026-11-28: `tokens` writes trim and stop turned off as
 // `trim=0` and `stop=0` (which `parse` already reads), so an object can turn
 // off what one of its groups turns on.
+//
+// Modified for EmbroIQ, 2026-11-29: `Params::jump_before` (`jumpbefore`), for
+// a piece of a placed machine file that the file moved to without a cut.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -235,6 +240,11 @@ pub struct Params {
     pub trim: Option<bool>,
     /// Force a cut before this object; false/None lets the planner decide.
     pub trim_before: Option<bool>,
+    /// Come to this object with a jump and no cut, as a machine file's own
+    /// move: the planner neither sews across nor cuts (a cut asked for, by
+    /// `trim_before` or the object before's `trim`, still wins). For a
+    /// placed file's pieces, so it sews as it was digitized.
+    pub jump_before: Option<bool>,
     /// Hidden: not shown and not sewn (its stitch settings are kept for
     /// when it's shown again). `hide=1` in an id.
     pub hide: Option<bool>,
@@ -549,6 +559,7 @@ impl Params {
             via: child.via.clone(),
             trim: child.trim.or(self.trim),
             trim_before: child.trim_before.or(self.trim_before),
+            jump_before: child.jump_before.or(self.jump_before),
             hide: child.hide.or(self.hide),
             lock: child.lock.or(self.lock),
             stop: child.stop.or(self.stop),
@@ -594,6 +605,10 @@ impl Params {
             }
             "trimbefore" => {
                 self.trim_before = Some(true);
+                return;
+            }
+            "jumpbefore" => {
+                self.jump_before = Some(true);
                 return;
             }
             "trim" => {
@@ -664,6 +679,7 @@ impl Params {
             "en" | "end" => self.end = num.map(|v| v.rem_euclid(1.0)),
             "trim" => self.trim = flag,
             "trimbefore" => self.trim_before = flag,
+            "jumpbefore" => self.jump_before = flag,
             "hide" => self.hide = flag.filter(|&on| on),
             "lock" => self.lock = flag.filter(|&on| on),
             "spiral" => self.spiral = flag,
@@ -725,6 +741,11 @@ impl Params {
         }
         if let Some(on) = self.trim_before {
             t.push(format!("trimbefore={}", u8::from(on)));
+        }
+        match self.jump_before {
+            Some(true) => t.push("jumpbefore".into()),
+            Some(false) => t.push("jumpbefore=0".into()),
+            None => {}
         }
         // (Off is written only when it's set: `Shape::trim_setting` and
         // `stop_setting` set it only where a group turns the setting on.)
@@ -904,6 +925,7 @@ pub fn is_param_token(tok: &str) -> bool {
             "border"
                 | "trim"
                 | "trimbefore"
+                | "jumpbefore"
                 | "spiral"
                 | "stop"
                 | "even"
@@ -963,6 +985,28 @@ mod tests {
             Some(true)
         );
         assert_eq!(crate::svg::name_words("name_trimbefore=0"), ["name"]);
+    }
+
+    #[test]
+    fn jump_before_reads_and_writes_back() {
+        let p = Params::parse("stitches_1_2_manual_jumpbefore");
+        assert_eq!((p.jump_before, p.trim_before), (Some(true), None));
+        assert_eq!(Params::parse("x_jumpbefore=0").jump_before, Some(false));
+        assert_eq!(Params::parse("jump_before_photo").jump_before, None);
+        assert_eq!(crate::svg::name_words("rose_jumpbefore"), ["rose"]);
+        for on in [true, false] {
+            let p = Params {
+                jump_before: Some(on),
+                ..Params::default()
+            };
+            assert_eq!(Params::parse(&p.tokens().join("_")).jump_before, Some(on));
+        }
+        let parent = Params::parse("g_jumpbefore");
+        assert_eq!(parent.merged(&Params::default()).jump_before, Some(true));
+        assert_eq!(
+            parent.merged(&Params::parse("jumpbefore=0")).jump_before,
+            Some(false)
+        );
     }
 
     #[test]

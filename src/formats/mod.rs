@@ -4,6 +4,8 @@
 // Modified for EmbroIQ, 2026-11-28: a run of a shape sewn as digitized
 // (`Design::as_digitized`) gets a tie-in or tie-off only where its own
 // stitches have none. Every other run is tied as before.
+// Modified for EmbroIQ, 2026-11-29: such a run that the file moved to with a
+// jump and no cut gets no tie-in either, since the thread wasn't cut.
 
 pub mod charts;
 pub mod dst;
@@ -274,8 +276,9 @@ pub fn commands(d: &Design, opt: &StreamOptions) -> Vec<Cmd> {
 /// A run that begins with a shape sewn as digitized
 /// ([`Design::as_digitized`]) and already starts with a tie (as
 /// [`repair`] tells one) gets no tie-in of its own; one that ends with such
-/// a shape and already ends with a tie gets no tie-off. Every other run is
-/// tied as usual.
+/// a shape and already ends with a tie gets no tie-off, and one such a
+/// shape came to with a jump and no cut (a run after the first in its block
+/// with no `trim_before`) gets no tie-in. Every other run is tied as usual.
 pub fn commands_owned(d: &Design, opt: &StreamOptions) -> (Vec<Cmd>, Vec<Option<usize>>) {
     let mut owners: Vec<Option<usize>> = Vec::new();
     // The shape the last stitches were for.
@@ -442,7 +445,10 @@ pub fn commands_owned(d: &Design, opt: &StreamOptions) -> (Vec<Cmd>, Vec<Option<
                 .find(|v| v.len() > 0.5)
                 .map(|v| v.norm())
                 .unwrap_or(P::new(1.0, 0.0));
-            if !starts_tied {
+            // (A shape sewn as digitized that came here with a jump and no
+            // cut: its thread is still held, as in the file.)
+            let uncut = ri > 0 && !run.trim_before && digitized(owner);
+            if !starts_tied && !uncut {
                 tie(&mut out, start, first_dir);
             }
             owners.resize(out.len(), owner);
@@ -793,6 +799,35 @@ mod lock_tests {
                 &own_run(0.0, tie_in, tie_off)[1..]
             );
         }
+    }
+
+    #[test]
+    fn a_run_sewn_as_digitized_after_an_uncut_jump_gets_no_tie_in() {
+        let lock = Lock::default();
+        let n = lock.count as usize;
+        let runs = vec![own_run(0.0, false, false), own_run(400.0, false, false)];
+        let own: usize = runs.iter().map(Vec::len).sum();
+        let mut d = shaped(runs, vec![true, true]);
+        d.blocks[0].runs[1].trim_before = false;
+        let cmds = stream(&d, lock, 0.0);
+        // A tie-in at the start and a tie-off at the end: none either side of the jump.
+        assert_eq!(stitches(&cmds), own + 2 * n);
+        assert_eq!(
+            cmds.iter().filter(|c| c.op == Op::Trim).count(),
+            1,
+            "only the end's"
+        );
+        assert!(cmds.iter().any(|c| c.op == Op::Jump));
+        // Cut there, it's tied either side as before.
+        d.blocks[0].runs[1].trim_before = true;
+        assert_eq!(stitches(&stream(&d, lock, 0.0)), own + 4 * n);
+        // A shape not sewn as digitized keeps its tie-in after the jump.
+        let mut d = shaped(
+            vec![own_run(0.0, false, false), own_run(400.0, false, false)],
+            vec![],
+        );
+        d.blocks[0].runs[1].trim_before = false;
+        assert_eq!(stitches(&stream(&d, lock, 0.0)), own + 3 * n);
     }
 
     #[test]
