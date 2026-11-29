@@ -5,6 +5,9 @@
 //! Ink/Stitch leaves the result of its Auto-Route Satin Columns: ordinary
 //! objects, which the sewing order, start and end points, trims and the
 //! path tools all work on as on any other.
+//
+// Modified for EmbroIQ, 2026-11-29: the columns take the shape's `jump_before`
+// on the first only, as they take `trim_before`.
 
 use super::{Document, xml_escape};
 use crate::bezier::{self, Anchor, BezPath, SubPath};
@@ -238,6 +241,7 @@ fn pieces_of(shape: &crate::svg::Shape, order: &[(usize, bool)]) -> Pieces {
     satin_params.end = None;
     satin_params.trim = None;
     satin_params.trim_before = None;
+    satin_params.jump_before = None;
     satin_params.stop = None;
     satin_params.order = None;
     let mut paths: Vec<(BezPath, Params, &'static str)> = Vec::new();
@@ -265,6 +269,7 @@ fn pieces_of(shape: &crate::svg::Shape, order: &[(usize, bool)]) -> Pieces {
         end: None,
         trim: None,
         trim_before: None,
+        jump_before: None,
         stop: None,
         order: None,
         ..shape.params.clone()
@@ -284,6 +289,7 @@ fn pieces_of(shape: &crate::svg::Shape, order: &[(usize, bool)]) -> Pieces {
     }
     if let Some(first) = paths.first_mut() {
         first.1.trim_before = shape.params.trim_before;
+        first.1.jump_before = shape.params.jump_before;
     }
     // What the shape said happens after it (a cut, a stop) is after the
     // last of its pieces.
@@ -429,6 +435,25 @@ mod tests {
                 v
             });
         assert_eq!(order, (0..n).collect::<Vec<_>>(), "in the order they're in");
+    }
+
+    #[test]
+    fn the_columns_take_a_jump_before_on_the_first_only() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100">
+          <path id="before_fill" fill="#aa0000" d="M0 0 H6 V6 H0 Z"/>
+          <path id="H_satin_jumpbefore" fill="#123456" d="M10 10 L13 10 L13 19 L27 19 L27 10 L30 10 L30 30 L27 30 L27 21 L13 21 L13 30 L10 30 Z"/>
+        </svg>"##;
+        let mut d = Document::from_svg(svg, "t", None).unwrap();
+        assert_eq!(d.shapes[1].params.jump_before, Some(true));
+        let made = d.break_into_columns(&[1]).unwrap();
+        assert!(made.len() > 1, "{made:?}");
+        let jumps: Vec<Option<bool>> = made
+            .iter()
+            .map(|&i| d.shapes[i].params.jump_before)
+            .collect();
+        assert_eq!(jumps[0], Some(true), "{jumps:?}");
+        assert!(jumps[1..].iter().all(Option::is_none), "{jumps:?}");
+        assert_eq!(d.shapes[0].params.jump_before, None);
     }
 
     #[test]

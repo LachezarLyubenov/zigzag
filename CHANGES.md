@@ -196,3 +196,15 @@ Based on upstream commit `61ab4aaf7ebbbdbd22d4a8482c8e79182693dda4`.
   gets no tie-in: the thread wasn't cut, as in the file. Every other run is
   tied as before. New test
   `a_run_sewn_as_digitized_after_an_uncut_jump_gets_no_tie_in`.
+  Only a run after another written in the same thread counts: the first
+  written after a change of thread is tied in, even when the runs before it
+  had nothing to write. New test
+  `a_run_with_no_cut_after_a_change_of_thread_and_a_skipped_run_keeps_its_tie_in`.
+- `src/document/build.rs`, `src/document/columns.rs`,
+  `src/document/pathfinder.rs`: what the Knife, Break into Columns and the
+  Pathfinder make of an object takes its `jump_before` on the first piece
+  only, as it takes `trim_before`, and the Shape Builder's and Unite's new
+  shape takes neither. New tests
+  `the_knife_gives_a_jump_before_to_the_first_piece_only`,
+  `the_columns_take_a_jump_before_on_the_first_only` and
+  `what_is_made_takes_a_jump_before_on_its_first_piece_only`.

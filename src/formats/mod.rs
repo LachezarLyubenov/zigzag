@@ -5,7 +5,8 @@
 // (`Design::as_digitized`) gets a tie-in or tie-off only where its own
 // stitches have none. Every other run is tied as before.
 // Modified for EmbroIQ, 2026-11-29: such a run that the file moved to with a
-// jump and no cut gets no tie-in either, since the thread wasn't cut.
+// jump and no cut gets no tie-in either, since the thread wasn't cut (only
+// after a run written in the same thread, never after a change of thread).
 
 pub mod charts;
 pub mod dst;
@@ -365,6 +366,9 @@ pub fn commands_owned(d: &Design, opt: &StreamOptions) -> (Vec<Cmd>, Vec<Option<
             });
             owners.resize(out.len(), None);
         }
+        // A run of this block has been written (so a run after it with no
+        // cut came by a jump, not after the change of thread).
+        let mut sewn_in_block = false;
         for (ri, run) in blk.runs.iter().enumerate() {
             if run.pts.is_empty() {
                 continue;
@@ -447,7 +451,7 @@ pub fn commands_owned(d: &Design, opt: &StreamOptions) -> (Vec<Cmd>, Vec<Option<
                 .unwrap_or(P::new(1.0, 0.0));
             // (A shape sewn as digitized that came here with a jump and no
             // cut: its thread is still held, as in the file.)
-            let uncut = ri > 0 && !run.trim_before && digitized(owner);
+            let uncut = sewn_in_block && !run.trim_before && digitized(owner);
             if !starts_tied && !uncut {
                 tie(&mut out, start, first_dir);
             }
@@ -473,6 +477,7 @@ pub fn commands_owned(d: &Design, opt: &StreamOptions) -> (Vec<Cmd>, Vec<Option<
             }
             pos = Some(cur);
             end_tied = ends_tied;
+            sewn_in_block = true;
         }
     }
     if let Some(p) = pos {
@@ -828,6 +833,33 @@ mod lock_tests {
         );
         d.blocks[0].runs[1].trim_before = false;
         assert_eq!(stitches(&stream(&d, lock, 0.0)), own + 3 * n);
+    }
+
+    #[test]
+    fn a_run_with_no_cut_after_a_change_of_thread_and_a_skipped_run_keeps_its_tie_in() {
+        let lock = Lock::default();
+        let n = lock.count as usize;
+        let own = own_run(400.0, false, false);
+        for skipped in [vec![], vec![P::new(f64::NAN, 0.0); 3]] {
+            let mut d = shaped(vec![own_run(0.0, false, false)], vec![true, true]);
+            d.blocks.push(Block {
+                color: [9, 9, 9],
+                runs: vec![
+                    Run {
+                        pts: skipped.clone(),
+                        trim_before: false,
+                    },
+                    Run {
+                        pts: own.clone(),
+                        trim_before: false,
+                    },
+                ],
+            });
+            d.stitch_shapes.push(vec![vec![(0, 1)], vec![(0, 1)]]);
+            let cmds = stream(&d, lock, 0.0);
+            // Both shapes tied in and off: the second comes after the change.
+            assert_eq!(stitches(&cmds), 2 * own.len() + 4 * n, "{skipped:?}");
+        }
     }
 
     #[test]

@@ -13,6 +13,9 @@
 //! The geometry is the Build tools' (`build.rs`): areas flattened,
 //! combined with i_overlay, and curves fitted to the result, keeping the
 //! corners the objects had.
+//
+// Modified for EmbroIQ, 2026-11-29: `carry_trims` carries `jump_before` to the
+// first piece, as it carries `trim_before`.
 
 use super::Document;
 use super::build::{
@@ -479,6 +482,7 @@ impl Document {
             let own = &self.shapes[i].params;
             if k == 0 || from[k - 1] != i {
                 made[k].params.trim_before = own.trim_before;
+                made[k].params.jump_before = own.jump_before;
             }
             if from.get(k + 1) != Some(&i) {
                 (made[k].params.trim, made[k].params.stop) = (own.trim, own.stop);
@@ -1026,6 +1030,22 @@ mod tests {
         // The back one's part is sewn first, as it was.
         assert_eq!(d.shapes[0].color, RED);
         assert!((mm2(&d, 0) - 300.0).abs() < 1.0);
+        reopens(&d);
+    }
+
+    #[test]
+    fn what_is_made_takes_a_jump_before_on_its_first_piece_only() {
+        let mut d = doc(&(sq("a_jumpbefore", 0.0, 0.0, 20.0, "#cc0000")
+            + r##"<path id="cut" d="M -5 10 L 25 10" stroke="#000" fill="none"/>"##));
+        let cut = at(&d, "cut");
+        let made = d
+            .run_pathfinder(&[vec![0], vec![cut]], Pathfinder::Divide)
+            .unwrap();
+        let jumps: Vec<Option<bool>> = made
+            .iter()
+            .map(|&i| d.shapes[i].params.jump_before)
+            .collect();
+        assert_eq!(jumps, [Some(true), None]);
         reopens(&d);
     }
 

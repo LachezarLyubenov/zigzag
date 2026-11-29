@@ -10,6 +10,9 @@
 //! All three work on filled shapes (what's sewn as an area), as their
 //! areas are: outlines flattened, combined, and curves fitted to the
 //! result, like Pathfinder's.
+//
+// Modified for EmbroIQ, 2026-11-29: a shape made from another takes its
+// `jump_before` only on its first piece, as it takes `trim_before`.
 
 use super::Document;
 use super::paths::RESULT_TOL;
@@ -479,6 +482,7 @@ impl Document {
             end: None,
             trim: None,
             trim_before: None,
+            jump_before: None,
             stop: None,
             ..self.fill_params(i)
         }
@@ -562,6 +566,7 @@ impl Document {
                 // of its pieces.)
                 let own = &self.shapes[i].params;
                 made[before].3.trim_before = own.trim_before;
+                made[before].3.jump_before = own.jump_before;
                 if let Some(last) = made.last_mut() {
                     (last.3.trim, last.3.stop) = (own.trim, own.stop);
                 }
@@ -1440,6 +1445,26 @@ mod tests {
     #[test]
     fn the_tools_hold_on_the_example_badge() {
         tools_hold_on("badge", include_str!("../../examples/badge.svg"));
+    }
+
+    #[test]
+    fn the_knife_gives_a_jump_before_to_the_first_piece_only() {
+        let mut d = doc(&[
+            ("a", 5.0, 5.0, 10.0, "#c00"),
+            ("b_jumpbefore", 20.0, 10.0, 20.0, "#00c"),
+        ]);
+        assert_eq!(d.shapes[1].params.jump_before, Some(true));
+        let pieces = d
+            .knife(&[1], &[pt(&d, 15.0, 20.0), pt(&d, 45.0, 20.0)])
+            .unwrap();
+        assert_eq!(pieces, [1, 2]);
+        let jumps = |d: &Document| -> Vec<Option<bool>> {
+            d.shapes.iter().map(|s| s.params.jump_before).collect()
+        };
+        assert_eq!(jumps(&d), [None, Some(true), None]);
+        // And so it comes back from the file.
+        let again = Document::from_svg(&d.to_svg().unwrap(), "t", None).unwrap();
+        assert_eq!(jumps(&again), [None, Some(true), None]);
     }
 
     #[test]
