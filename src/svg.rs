@@ -12,6 +12,11 @@
 // Modified for EmbroIQ, 2026-11-28: `own_fonts_only` lets an app use only the
 // fonts that come with ZigZag and the ones it names, never the system's,
 // with a stand-in family for text in a font that isn't there.
+//
+// Modified for EmbroIQ, 2026-11-29: an SVG's `<image>` and `feImage` are
+// never loaded: not a file they name, nor a picture or SVG inside the file,
+// so a crafted SVG can't make the reader open a local file or unpack a
+// compressed picture without a limit.
 
 use crate::geom::{FillRule, P, Polyline, flatten_cubic, flatten_quad};
 use crate::params::{Kind, Params};
@@ -487,10 +492,12 @@ pub fn parse_tree(data: &[u8]) -> Result<usvg::Tree> {
 /// has the character: one curly apostrophe, and a single-line font's
 /// letters come back as some other font's outlines.) Text its font has
 /// none of, Japanese in a Latin font say, is still set in one that does.
-/// `doc`: the SVG, where it could be read here.
+/// `doc`: the SVG, where it could be read here. Its pictures are never
+/// read ([`no_images`]).
 fn text_options(doc: Option<&roxmltree::Document>, may_have_text: bool) -> usvg::Options<'static> {
     let mut opt = usvg::Options {
         fontdb: fontdb_if(may_have_text),
+        image_href_resolver: no_images(),
         ..usvg::Options::default()
     };
     if may_have_text && let Some(keep) = doc.map(stand_in_chars) {
@@ -504,6 +511,18 @@ fn text_options(doc: Option<&roxmltree::Document>, may_have_text: bool) -> usvg:
         });
     }
     opt
+}
+
+/// Pictures are never sewn, so an SVG's `<image>` (and a filter's
+/// `feImage`) is never loaded, and usvg leaves it out of the tree. Left to
+/// itself, usvg reads whole any file an `href` names (`/dev/zero` never
+/// ends), and unpacks a gzipped SVG inside a `data:` URL with no limit
+/// (8.6 MB of SVG became 1 GB).
+fn no_images() -> usvg::ImageHrefResolver<'static> {
+    usvg::ImageHrefResolver {
+        resolve_data: Box::new(|_, _, _| None),
+        resolve_string: Box::new(|_, _| None),
+    }
 }
 
 /// The font each text of an SVG names (the first of its list, not `serif`

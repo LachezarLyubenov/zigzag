@@ -162,3 +162,18 @@ Based on upstream commit `61ab4aaf7ebbbdbd22d4a8482c8e79182693dda4`.
   per process): only the shipped families are listed, the default is the
   stand-in, named files survive a re-read, and text in a missing family,
   sans-serif, serif or an installed system font sets as the stand-in.
+
+## 2026-11-29: an SVG's pictures are never loaded
+
+- `src/svg.rs`: the options every import reads an SVG with (`parse_tree`,
+  `load_with_tree_and`, and so `load`, `Document::from_svg` and
+  `Document::add_svg`) give usvg an `image_href_resolver` that loads
+  nothing, so usvg leaves out every `<image>` and `feImage`. Before this, an
+  `href` naming a local file was read whole (`/dev/zero` until memory ran
+  out), and a gzipped SVG inside a `data:` URL was unpacked with no limit
+  (8.6 MB of SVG became 1 GB). Pictures were never sewn, so stitches are
+  unchanged. A whole `.svgz` file passed to `parse_tree` is still unpacked
+  as before.
+- `tests/svg_images.rs` (new): a local PNG or SVG an image names, `/dev/zero`,
+  and a PNG, an SVG and a gzipped SVG inside `data:` URLs are not loaded,
+  and the rest of the file still opens and can be added to a design.
