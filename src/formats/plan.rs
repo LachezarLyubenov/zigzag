@@ -7,10 +7,11 @@
 //! Little-endian:
 //!
 //! ```text
-//! "ZZPLAN" u8 version (1) u8 0
+//! "ZZPLAN" u8 version (2; 1 is still read) u8 0
 //! u32 name length, name (UTF-8)
 //! u8 lock style (0 none, 1 back, 2 triangle), f64 lock mm, u32 lock count
 //! f64 shortest stitch (units)
+//! u8 hoop given (0, 1), f64 hoop width mm, f64 hoop height mm (version 2 on)
 //! u32 blocks; each: u8 r, g, b, u32 runs; each: u8 trim before, u32 points, (f64 x, f64 y)…
 //! ```
 //!
@@ -23,7 +24,9 @@ use crate::geom::P;
 use anyhow::{Result, bail};
 
 const MAGIC: &[u8; 6] = b"ZZPLAN";
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
+/// The first version that names the hoop.
+const HOOP_VERSION: u8 = 2;
 /// More stitches than any machine takes.
 const MAX_POINTS: usize = 5_000_000;
 /// Further from the middle than any hoop reaches (units of 0.1 mm: 10 m).
@@ -50,6 +53,10 @@ pub fn write(d: &Design, opt: &ExportOptions) -> Vec<u8> {
     o.extend_from_slice(&opt.lock.len_mm.to_le_bytes());
     o.extend_from_slice(&opt.lock.count.to_le_bytes());
     o.extend_from_slice(&opt.min_stitch.to_le_bytes());
+    let (w, h) = opt.hoop_mm.unwrap_or((0.0, 0.0));
+    o.push(opt.hoop_mm.is_some() as u8);
+    o.extend_from_slice(&w.to_le_bytes());
+    o.extend_from_slice(&h.to_le_bytes());
     o.extend_from_slice(&(d.blocks.len() as u32).to_le_bytes());
     for b in &d.blocks {
         o.extend_from_slice(&b.color);
@@ -110,8 +117,8 @@ pub fn read(bytes: &[u8]) -> Result<(Design, ExportOptions)> {
         bail!("not a ZigZag plan file");
     }
     let v = r.u8()?;
-    if v != VERSION {
-        bail!("plan file version {v} (this reads {VERSION})");
+    if !(1..=VERSION).contains(&v) {
+        bail!("plan file version {v} (this reads 1 to {VERSION})");
     }
     r.u8()?;
     let n = r.count(1)?;
@@ -133,6 +140,17 @@ pub fn read(bytes: &[u8]) -> Result<(Design, ExportOptions)> {
         count,
     };
     let min_stitch = r.f64()?;
+    let hoop_mm = if v >= HOOP_VERSION {
+        let given = r.u8()?;
+        let (w, h) = (r.f64()?, r.f64()?);
+        match given {
+            0 => None,
+            1 if (1.0..=2000.0).contains(&w) && (1.0..=2000.0).contains(&h) => Some((w, h)),
+            _ => bail!("the plan file's hoop is out of range"),
+        }
+    } else {
+        None
+    };
     if !(0.0..=MAX_COORD).contains(&min_stitch) {
         bail!("the plan file's shortest stitch is out of range");
     }
@@ -176,7 +194,14 @@ pub fn read(bytes: &[u8]) -> Result<(Design, ExportOptions)> {
         blocks,
         ..Design::default()
     };
-    Ok((d, ExportOptions { lock, min_stitch }))
+    Ok((
+        d,
+        ExportOptions {
+            lock,
+            min_stitch,
+            hoop_mm,
+        },
+    ))
 }
 
 #[cfg(test)]
@@ -207,6 +232,21 @@ mod tests {
     }
 
     #[test]
+    fn version_1_files_still_read_without_a_hoop() {
+        let doc = Document::from_svg(SVG, "badge", None).unwrap();
+        let (d, opt) = (doc.plan(), doc.settings.export_options());
+        let v2 = write(&d, &opt);
+        // Version 1 is version 2 without the hoop's 17 bytes.
+        let hoop_at = 8 + 4 + 5 + 1 + 8 + 4 + 8;
+        let mut v1 = [&v2[..hoop_at], &v2[hoop_at + 17..]].concat();
+        v1[6] = 1;
+        let (back, opt1) = read(&v1).unwrap();
+        assert_eq!(back.blocks.len(), d.blocks.len());
+        assert_eq!(opt1.hoop_mm, None);
+        assert_eq!((opt1.lock, opt1.min_stitch), (opt.lock, opt.min_stitch));
+    }
+
+    #[test]
     fn refuses_damaged_or_hostile_files() {
         let doc = Document::from_svg(SVG, "badge", None).unwrap();
         let good = write(&doc.plan(), &doc.settings.export_options());
@@ -216,10 +256,16 @@ mod tests {
             "more after the end"
         );
         assert!(read(b"ZZPLAN\x09\x00").is_err(), "another version");
+        // A hoop no machine has.
+        let mut wide = good.clone();
+        let hoop_at = 8 + 4 + 5 + 1 + 8 + 4 + 8;
+        assert_eq!(wide[hoop_at], 1);
+        wide[hoop_at + 1..hoop_at + 9].copy_from_slice(&5000.0f64.to_le_bytes());
+        assert!(read(&wide).is_err(), "hoop out of range");
         assert!(read(b"PK\x03\x04").is_err(), "not a plan");
         // A count far beyond the file's size is refused before allocating.
         let mut huge = good.clone();
-        let blocks_at = 8 + 4 + 5 + 1 + 8 + 4 + 8;
+        let blocks_at = 8 + 4 + 5 + 1 + 8 + 4 + 8 + 17;
         huge[blocks_at..blocks_at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(read(&huge).is_err());
         // A NaN coordinate.
@@ -232,7 +278,7 @@ mod tests {
         far[n - 8..].copy_from_slice(&1e300f64.to_le_bytes());
         assert!(read(&far).is_err());
         let mut short = good.clone();
-        let min_at = blocks_at - 8;
+        let min_at = blocks_at - 17 - 8;
         short[min_at..min_at + 8].copy_from_slice(&(-1.0f64).to_le_bytes());
         assert!(read(&short).is_err());
     }

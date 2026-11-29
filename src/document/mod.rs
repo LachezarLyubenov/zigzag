@@ -276,6 +276,7 @@ impl Settings {
             } else {
                 0.0
             },
+            hoop_mm: Some(self.hoop),
         }
     }
 }
@@ -2605,7 +2606,10 @@ mod tests {
         let mut d = Document::empty();
         let out = d.to_svg().unwrap();
         assert!(!out.contains("minst=") && !out.contains("lock="), "{out}");
-        assert_eq!(d.settings.export_options(), Default::default());
+        let usual = d.settings.export_options();
+        assert_eq!((usual.lock, usual.min_stitch), (Lock::default(), 0.0));
+        // The file names the document's hoop.
+        assert_eq!(usual.hoop_mm, Some(d.settings.hoop));
         d.settings.min_stitch_mm = 0.4;
         d.settings.lock = Lock::new(LockStyle::Triangle, 0.5, 3);
         let out = d.to_svg().unwrap();

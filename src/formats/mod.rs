@@ -205,6 +205,9 @@ pub struct ExportOptions {
     /// The plan already keeps to it; rounding to the file's whole units can
     /// still shorten a stitch, and those are merged here.
     pub min_stitch: f64,
+    /// The hoop the design is sewn in, width and height in mm, for formats
+    /// that name it (PES). None: the smallest standard hoop that holds it.
+    pub hoop_mm: Option<(f64, f64)>,
 }
 
 #[derive(Clone, Debug)]

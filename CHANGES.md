@@ -177,3 +177,27 @@ Based on upstream commit `61ab4aaf7ebbbdbd22d4a8482c8e79182693dda4`.
 - `tests/svg_images.rs` (new): a local PNG or SVG an image names, `/dev/zero`,
   and a PNG, an SVG and a gzipped SVG inside `data:` URLs are not loaded,
   and the rest of the file still opens and can be added to a design.
+
+## 2026-11-29: PES files name the design's hoop (version 6)
+
+- `src/formats/pes.rs`: `write_pes` and `write_pes_with` write version 6
+  (`#PES0060`), the version that names the hoop's width and height in mm:
+  version 1 can only say 100 x 100 or 130 x 180, so a design for any other
+  hoop opened in PE-Design (or on a machine that reads the PES header) in a
+  hoop it wasn't made for. New `pes_v6_from_stream`; `pes_from_stream`
+  (version 1) stays. The PEC block, which machines sew from, is byte for byte
+  version 1's. Laid out as PE-Design 6 writes its own files, checked field by
+  field against version 6 files from PE-Design 6, Wilcom, Premier+ and My
+  Editor (EmbroidePy samples, MIT). Where pyembroidery's version 6 writer
+  differs from those files, the files win: the thread list holds each thread
+  once with its exact color, the sewing segments and the color log point into
+  it (not into the PEC palette), the design box is given on the 200 x 200 mm
+  design page, the sewing-order list has one 8-byte entry per color change,
+  and the colors after the PEC block are red, green, blue.
+- `src/formats/mod.rs`: `ExportOptions::hoop_mm`, the hoop to name (`None`:
+  the smallest of 100 x 100, 130 x 180, 160 x 260 and 200 x 300 that holds
+  the design, else its size rounded up to 10 mm).
+- `src/document/mod.rs`: `Settings::export_options` gives the document's hoop.
+- `src/formats/plan.rs`: plan files are version 2 and carry the hoop, so a
+  machine file written from one is still the app's own byte for byte;
+  version 1 files still read (no hoop).
