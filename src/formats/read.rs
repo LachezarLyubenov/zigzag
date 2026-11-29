@@ -6,6 +6,7 @@
 // the record after it, like a thread block's first record, as the move to
 // where sewing starts and the stitch it lands with, not a stitch across;
 // every design in a VP3 is read, not only the first.
+// Modified for EmbroIQ, 2026-11-29: tests for a JEF cut before a short move.
 
 use super::jef_data::JEF_PALETTE;
 use super::pec_data::PEC_PALETTE;
@@ -907,6 +908,69 @@ mod tests {
         }
     }
 
+    /// Two runs, the second `gap` units to the right of the first's end,
+    /// cut before it or not.
+    fn moved(gap: f64, cut: bool) -> Design {
+        let run = |x: f64| Run {
+            pts: (0..=4).map(|k| P::new(x + k as f64 * 25.0, 0.0)).collect(),
+            trim_before: cut,
+        };
+        Design {
+            name: "t".into(),
+            blocks: vec![Block {
+                color: [237, 23, 31],
+                runs: vec![run(-200.0), run(-100.0 + gap)],
+            }],
+            ..Design::default()
+        }
+    }
+
+    /// Every format keeps a cut that a move follows, however short the
+    /// move: JEF once wrote a cut before a move of 25.4 mm or less as just
+    /// the move's one or two jumps, which machines (and `read_jef`) don't
+    /// take as a cut. A move with no cut stays one in the formats that can
+    /// say so.
+    #[test]
+    fn a_cut_before_a_move_is_kept_in_every_format() {
+        for gap in [30.0, 127.0, 128.0, 200.0, 254.0, 255.0, 400.0] {
+            let d = moved(gap, true);
+            for (ext, bytes) in [
+                ("pes", pes::write_pes(&d)),
+                ("pec", pes::write_pec_file(&d)),
+                ("dst", dst::write_dst(&d)),
+                ("exp", more::write_exp(&d)),
+                ("jef", more::write_jef(&d)),
+                ("vp3", more::write_vp3(&d)),
+            ] {
+                let f = read_stitch_file(&bytes, ext).unwrap_or_else(|e| panic!("{ext}: {e}"));
+                assert_eq!(f.blocks.len(), 1, "{ext} {gap}");
+                assert_eq!(f.blocks[0].runs.len(), 2, "{ext} {gap}");
+                assert!(f.blocks[0].trims[1], "{ext} {gap}: the cut kept");
+                assert!(f.notes.is_empty(), "{ext} {gap}: {:?}", f.notes);
+                // The second run starts where it was put.
+                let start = f.blocks[0].runs[1][0];
+                assert!(
+                    start.dist(P::new(-100.0 + gap, 0.0)) < 1.0,
+                    "{ext} {gap}: {start:?}"
+                );
+            }
+        }
+        // A move of one or two jumps with no cut is still a move with no cut.
+        // (Three or more in a row are a cut by these formats' own rule: over
+        // 24.2 mm in DST, whose jumps reach 12.1 mm, and 25.4 mm in JEF.)
+        for gap in [30.0, 121.0, 200.0, 242.0] {
+            let d = moved(gap, false);
+            for (ext, bytes) in [
+                ("dst", dst::write_dst(&d)),
+                ("exp", more::write_exp(&d)),
+                ("jef", more::write_jef(&d)),
+            ] {
+                let f = read_stitch_file(&bytes, ext).unwrap();
+                assert!(!f.blocks[0].trims[1], "{ext} {gap}: uncut");
+            }
+        }
+    }
+
     /// The longest stitch in a file as read, units.
     fn longest(f: &StitchFile) -> f64 {
         f.blocks
@@ -1096,12 +1160,25 @@ mod tests {
         assert!((longest(&f) - 200.0).abs() < 0.6, "{}", longest(&f));
     }
 
-    /// A cut before a move is written as it always was: the move carries it.
+    /// A cut before a move of three jumps or more is written as it always
+    /// was: the move carries it. One before a shorter move is padded with
+    /// jumps of nothing to three (the sample's second run is a 15.8 mm move,
+    /// two jumps: one of nothing).
     #[test]
-    fn a_cut_before_a_move_writes_nothing_more() {
+    fn a_cut_before_a_move_is_padded_to_three_jumps_in_jef() {
         let d = sample();
         let jef = more::write_jef(&d);
-        assert!(!jef.windows(4).any(|w| w == [0x80, 0x02, 0, 0]));
+        assert_eq!(
+            jef.windows(4).filter(|w| *w == [0x80, 0x02, 0, 0]).count(),
+            1
+        );
+        let f = read_stitch_file(&jef, "jef").unwrap();
+        assert!(f.blocks[0].trims[1], "the cut kept");
+        let far = more::write_jef(&moved(400.0, true));
+        assert!(
+            !far.windows(4).any(|w| w == [0x80, 0x02, 0, 0]),
+            "a 40 mm move carries it"
+        );
         let pes = pes::write_pes(&d);
         let k = pec_stitch_block(&pes);
         assert!(!pes[k..].windows(4).any(|w| w == [0xA0, 0x00, 0xA0, 0x00]));
@@ -1120,7 +1197,12 @@ mod tests {
     /// JEF's header counts what its body holds, the three jumps of a cut too.
     #[test]
     fn a_jef_header_counts_a_cut_with_no_move() {
-        for d in [sample(), touching()] {
+        for d in [
+            sample(),
+            touching(),
+            moved(200.0, true),
+            moved(200.0, false),
+        ] {
             let f = more::write_jef(&d);
             let offset = i32::from_le_bytes(f[0..4].try_into().unwrap()) as usize;
             let header = i32::from_le_bytes(f[28..32].try_into().unwrap()) as usize;

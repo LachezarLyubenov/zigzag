@@ -3,6 +3,8 @@
 //
 // Modified for EmbroIQ, 2026-11-28: in JEF a cut that no move follows is written
 // as three jumps of nothing, instead of being left out.
+// Modified for EmbroIQ, 2026-11-29: a cut before a move of one or two jumps is
+// padded to three jumps with jumps of nothing (it didn't read as a cut).
 
 use super::jef_data::JEF_PALETTE;
 use super::read::JUMPS_FOR_TRIM;
@@ -82,13 +84,27 @@ fn jef_hoop(w: i64, h: i64) -> i32 {
     }
 }
 
-/// A cut that sewing goes on from with no move between (two objects that
-/// touch). JEF has no cut of its own: machines cut on jumps, and a cut
-/// before a move needs nothing more. This one is written as three jumps of
-/// nothing (pyembroidery's command trim, and what `read_jef` reads as a cut,
-/// `JUMPS_FOR_TRIM`), or the machine would sew on uncut.
-fn jef_cut_alone(cmds: &[Cmd], i: usize) -> bool {
-    cmds[i].op == Op::Trim && cmds.get(i + 1).is_some_and(|n| n.op == Op::Stitch)
+/// How many jumps of nothing to write for the cut at `i`, so the machine
+/// sees three jumps in a row (what JEF machines, and `read_jef`, take as a
+/// cut: `JUMPS_FOR_TRIM`; JEF has no cut of its own). A cut that sewing goes
+/// on from in the same thread needs as many as the move after it lacks: three
+/// with no move (two objects that touch), two before a move of one jump
+/// (12.7 mm or less), one before two, none before a longer move, which
+/// carries the cut itself. These go before the move, at the spot the cut is
+/// made (pyembroidery's command trim). A cut before a change of thread or the
+/// end needs nothing: the machine cuts there anyway.
+fn jef_cut_jumps(cmds: &[Cmd], i: usize) -> usize {
+    if cmds[i].op != Op::Trim {
+        return 0;
+    }
+    let rest = &cmds[i + 1..];
+    let moves = rest.iter().take_while(|c| c.op == Op::Jump).count();
+    let goes_on = rest.get(moves).is_some_and(|c| c.op == Op::Stitch);
+    if goes_on {
+        JUMPS_FOR_TRIM.saturating_sub(moves)
+    } else {
+        0
+    }
 }
 
 /// Janome JEF.
@@ -118,7 +134,7 @@ pub fn write_jef_with(d: &Design, opt: &ExportOptions) -> Vec<u8> {
         .map(|(i, c)| match c.op {
             Op::Stitch => 1,
             Op::Jump | Op::ColorChange => 2,
-            Op::Trim if jef_cut_alone(&cmds, i) => 2 * JUMPS_FOR_TRIM as i64,
+            Op::Trim => 2 * jef_cut_jumps(&cmds, i) as i64,
             _ => 0,
         })
         .sum::<i64>();
@@ -156,10 +172,8 @@ pub fn write_jef_with(d: &Design, opt: &ExportOptions) -> Vec<u8> {
             Op::ColorChange => f.extend_from_slice(&[0x80, 0x01, dx as u8, (-dy) as u8]),
             Op::Jump => f.extend_from_slice(&[0x80, 0x02, dx as u8, (-dy) as u8]),
             Op::Trim => {
-                if jef_cut_alone(&cmds, i) {
-                    for _ in 0..JUMPS_FOR_TRIM {
-                        f.extend_from_slice(&[0x80, 0x02, 0, 0]);
-                    }
+                for _ in 0..jef_cut_jumps(&cmds, i) {
+                    f.extend_from_slice(&[0x80, 0x02, 0, 0]);
                 }
             }
             Op::End => break,
