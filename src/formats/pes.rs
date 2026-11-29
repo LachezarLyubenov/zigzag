@@ -1,10 +1,12 @@
-//! Brother PES (version 1) and its embedded PEC stitch block.
+//! Brother PES (versions 1 and 6) and its embedded PEC stitch block.
 //!
 //! Byte layout ported from pyembroidery's PesWriter/PecWriter/PecGraphics
 //! (MIT License, Copyright (c) 2018 Tatarize).
 //
 // Modified for EmbroIQ, 2026-11-28: a cut that no move follows is written as a
 // move of nothing flagged as a cut, instead of being left out.
+// Modified for EmbroIQ, 2026-11-29: PES files are written as version 6 with the
+// design's hoop, laid out as PE-Design 6 lays out its own files (see pes6.rs).
 
 use super::pec_data::PEC_ICON_BLANK;
 use super::{
@@ -27,10 +29,12 @@ pub fn write_pes(d: &Design) -> Vec<u8> {
     write_pes_with(d, &ExportOptions::default())
 }
 
+/// A version 6 PES that names `opt.hoop_mm` as its hoop, or the smallest standard
+/// hoop that holds the design when no hoop is given.
 pub fn write_pes_with(d: &Design, opt: &ExportOptions) -> Vec<u8> {
     let cmds = stream_with(d, opt);
     let threads: Vec<[u8; 3]> = d.blocks.iter().map(|b| b.color).collect();
-    pes_from_stream(&d.name, &cmds, &threads)
+    pes_v6_from_stream(&d.name, &cmds, &threads, opt.hoop_mm)
 }
 
 pub fn write_pec_file(d: &Design) -> Vec<u8> {
@@ -72,7 +76,27 @@ pub fn pes_from_stream(name: &str, cmds: &[Cmd], threads: &[[u8; 3]]) -> Vec<u8>
     if has_stitches {
         i16le(&mut f, 0xFFFF);
         i16le(&mut f, 0);
-        write_pes_blocks(&mut f, cmds, threads, left, top, right, bottom, cx, cy);
+        // Version 1 places the design by a 130 x 180 hoop, its codes are PEC palette slots.
+        let (width, height) = (right - left, bottom - top);
+        let (hoop_w, hoop_h) = (1300.0, 1800.0);
+        let place = BlockPlacement {
+            bounds: [0; 4],
+            translate: (
+                350.0 + hoop_w / 2.0 - width / 2.0,
+                100.0 + height + hoop_h / 2.0 - height / 2.0,
+            ),
+        };
+        let chart = pec_palette();
+        let thread = |i: usize| threads.get(i).copied().unwrap_or([0, 0, 0]);
+        let code = |i: usize| nearest_index(thread(i), &chart).unwrap_or(1);
+        write_pes_blocks(
+            &mut f,
+            cmds,
+            (left, top, right, bottom),
+            (cx, cy),
+            &place,
+            &code,
+        );
     } else {
         i16le(&mut f, 0);
         i16le(&mut f, 0);
@@ -88,28 +112,34 @@ fn write_pes_string_16(f: &mut Vec<u8>, s: &str) {
     f.extend_from_slice(s.as_bytes());
 }
 
-#[allow(clippy::too_many_arguments)]
-fn write_pes_blocks(
+/// Where the CSewSeg header puts the design: its box and its translation, in the
+/// design page's units (both versions write the same stitches below them).
+pub(super) struct BlockPlacement {
+    /// Left, top, right, bottom, written twice; version 1 writes zeros.
+    pub bounds: [i64; 4],
+    pub translate: (f64, f64),
+}
+
+/// The CEmbOne and CSewSeg blocks. `code` gives the thread code of the design's
+/// `i`th color block: a PEC palette slot in version 1, a PES thread index in
+/// version 6. Returns how many color changes the color log holds.
+pub(super) fn write_pes_blocks(
     f: &mut Vec<u8>,
     cmds: &[Cmd],
-    threads: &[[u8; 3]],
-    left: f64,
-    top: f64,
-    right: f64,
-    bottom: f64,
-    cx: f64,
-    cy: f64,
-) {
+    (left, top, right, bottom): (f64, f64, f64, f64),
+    (cx, cy): (f64, f64),
+    place: &BlockPlacement,
+    code: &dyn Fn(usize) -> usize,
+) -> usize {
     write_pes_string_16(f, "CEmbOne");
     // CSewSeg header.
     let (width, height) = (right - left, bottom - top);
-    let (hoop_w, hoop_h) = (1300.0, 1800.0);
-    for _ in 0..8 {
-        i16le(f, 0);
+    for _ in 0..2 {
+        for v in place.bounds {
+            i16le(f, v);
+        }
     }
-    let trans_x = 350.0 + hoop_w / 2.0 - width / 2.0;
-    let trans_y = 100.0 + height + hoop_h / 2.0 - height / 2.0;
-    for v in [1.0, 0.0, 0.0, 1.0, trans_x, trans_y] {
+    for v in [1.0, 0.0, 0.0, 1.0, place.translate.0, place.translate.1] {
         f32le(f, v);
     }
     i16le(f, 1);
@@ -124,11 +154,9 @@ fn write_pes_blocks(
     i16le(f, 0); // more blocks follow
 
     write_pes_string_16(f, "CSewSeg");
-    let chart = pec_palette();
     let (adjust_x, adjust_y) = (left + cx, bottom + cy);
     let mut color_index = 0usize;
-    let thread = |i: usize| threads.get(i).copied().unwrap_or([0, 0, 0]);
-    let mut color_code = nearest_index(thread(color_index), &chart).unwrap_or(1);
+    let mut color_code = code(color_index);
     color_index += 1;
     let (mut sx, mut sy) = (0.0, 0.0);
     let mut section = 0i64;
@@ -148,7 +176,7 @@ fn write_pes_blocks(
                 )
             }
             Op::ColorChange => {
-                color_code = nearest_index(thread(color_index), &chart).unwrap_or(1);
+                color_code = code(color_index);
                 color_index += 1;
                 continue;
             }
@@ -189,6 +217,7 @@ fn write_pes_blocks(
     f[sections_ptr..sections_ptr + 2].copy_from_slice(&(section as u16).to_le_bytes());
     i16le(f, 0);
     i16le(f, 0); // no more blocks
+    colorlog.len()
 }
 
 /// Consecutive runs of the same command (pyembroidery's `get_as_command_blocks`).
@@ -392,5 +421,355 @@ fn pec_encode(f: &mut Vec<u8>, cmds: &[Cmd]) {
             }
         }
         init = false;
+    }
+}
+
+/// Standard hoops, width and height in mm, smallest first: what a version 6
+/// file names when the design's own hoop isn't known.
+const STANDARD_HOOPS: [(f64, f64); 4] = [
+    (100.0, 100.0),
+    (130.0, 180.0),
+    (160.0, 260.0),
+    (200.0, 300.0),
+];
+
+/// PE-Design's design page: 200 x 200 mm, centred on (1000, 1000) in 0.1 mm,
+/// whatever the hoop (PE-Design 6 keeps it for a 300 x 200 hoop too).
+const PAGE_CENTRE: f64 = 1000.0;
+
+/// The hoop a version 6 file names, in whole mm: `hoop` when given, otherwise
+/// the smallest standard hoop that holds a `width` x `height` design (0.1 mm),
+/// otherwise the design's own size rounded up to 10 mm.
+fn hoop_for(hoop: Option<(f64, f64)>, width: f64, height: f64) -> (i64, i64) {
+    let mm = |v: f64| v.round().clamp(1.0, 2000.0) as i64;
+    if let Some((w, h)) =
+        hoop.filter(|(w, h)| w.is_finite() && h.is_finite() && *w > 0.0 && *h > 0.0)
+    {
+        return (mm(w), mm(h));
+    }
+    let (w, h) = (width / 10.0, height / 10.0);
+    STANDARD_HOOPS
+        .iter()
+        .find(|(hw, hh)| w <= *hw && h <= *hh)
+        .map(|&(hw, hh)| (mm(hw), mm(hh)))
+        .unwrap_or_else(|| (mm((w / 10.0).ceil() * 10.0), mm((h / 10.0).ceil() * 10.0)))
+}
+
+fn pes_string_8(f: &mut Vec<u8>, s: &str) {
+    let s: String = s
+        .chars()
+        .filter(|c| c.is_ascii() && !c.is_ascii_control())
+        .take(255)
+        .collect();
+    f.push(s.len() as u8);
+    f.extend_from_slice(s.as_bytes());
+}
+
+/// A version 6 PES (PE-Design 6), the version PE-Design and Brother's machines
+/// read the hoop from: version 1 can only say 100 x 100 or 130 x 180.
+///
+/// Laid out as PE-Design 6 writes its own files, checked field by field
+/// against files from PE-Design 6, Wilcom, Premier+ and My Editor (EmbroidePy
+/// samples, MIT). Where pyembroidery's version 6 writer differs from those
+/// files, the files win: the thread codes in the sewing segments are indexes
+/// into the PES thread list (not PEC palette slots), the design box is given
+/// on the design page, the closing order list has one 8-byte entry per color
+/// change, and the colors after the PEC block are red, green, blue.
+pub fn pes_v6_from_stream(
+    name: &str,
+    cmds: &[Cmd],
+    threads: &[[u8; 3]],
+    hoop: Option<(f64, f64)>,
+) -> Vec<u8> {
+    let mut f: Vec<u8> = Vec::with_capacity(cmds.len() * 4 + 8192);
+    f.extend_from_slice(b"#PES0060");
+    let b = stream_bounds(cmds);
+    let (cx, cy) = ((b.max.x + b.min.x) / 2.0, (b.max.y + b.min.y) / 2.0);
+    let (left, top, right, bottom) = (b.min.x - cx, b.min.y - cy, b.max.x - cx, b.max.y - cy);
+    let has_stitches = !cmds.is_empty();
+
+    let pec_ptr = f.len();
+    f.extend_from_slice(&[0; 4]);
+    i16le(&mut f, 1); // the hoop is not 100 x 100 (the fields below say which)
+    f.extend_from_slice(b"01");
+    pes_string_8(&mut f, name);
+    for _ in 0..4 {
+        pes_string_8(&mut f, ""); // category, author, keywords, comments
+    }
+    let (hoop_w, hoop_h) = hoop_for(hoop, right - left, bottom - top);
+    // As PE-Design 6 writes them: optimize hoop changes, no custom page, the
+    // hoop, no existing design area, a 200 x 200 page in 100 x 100 sections,
+    // page colors, grid shown with axes and snap, a 5 mm grid, then two flags.
+    for v in [
+        1, 0, hoop_w, hoop_h, 0, 200, 200, 100, 100, 100, 7, 19, 1, 1, 1, 5, 1, 0,
+    ] {
+        i16le(&mut f, v);
+    }
+    f.push(0); // no picture
+    for v in [1.0, 0.0, 0.0, 1.0, 0.0, 0.0] {
+        f32le(&mut f, v);
+    }
+    for _ in 0..3 {
+        i16le(&mut f, 0); // programmable fills, motifs, feather patterns
+    }
+    // One entry per distinct thread; every color block points at one of them.
+    let mut distinct: Vec<[u8; 3]> = Vec::new();
+    let mut code_of = Vec::with_capacity(threads.len());
+    for &t in threads {
+        let i = distinct.iter().position(|&d| d == t).unwrap_or_else(|| {
+            distinct.push(t);
+            distinct.len() - 1
+        });
+        code_of.push(i);
+    }
+    let pec_slots = unique_palette(threads);
+    i16le(&mut f, distinct.len() as i64);
+    for (i, &[r, g, bl]) in distinct.iter().enumerate() {
+        let slot = code_of
+            .iter()
+            .position(|&c| c == i)
+            .map_or(0, |k| pec_slots[k]);
+        pes_string_8(&mut f, &format!("{slot:03}"));
+        f.extend_from_slice(&[r, g, bl, 0]);
+        f.extend_from_slice(&0xAu32.to_le_bytes());
+        pes_string_8(&mut f, ""); // description
+        pes_string_8(&mut f, "PES"); // brand
+        pes_string_8(&mut f, ""); // chart
+    }
+    i16le(&mut f, has_stitches as i64);
+    if has_stitches {
+        i16le(&mut f, 0xFFFF);
+        i16le(&mut f, 0);
+        // The box on the design page, rounded half up as PE-Design rounds it.
+        let page = |v: f64| (PAGE_CENTRE + v + 0.5).floor() as i64;
+        let place = BlockPlacement {
+            bounds: [page(left), page(top), page(right), page(bottom)],
+            translate: (PAGE_CENTRE + left, PAGE_CENTRE + bottom),
+        };
+        let code = |i: usize| code_of.get(i).copied().unwrap_or(0);
+        let changes = write_pes_blocks(
+            &mut f,
+            cmds,
+            (left, top, right, bottom),
+            (cx, cy),
+            &place,
+            &code,
+        );
+        // The order the color changes are sewn in.
+        f.extend_from_slice(&0u32.to_le_bytes());
+        for i in 0..changes {
+            f.extend_from_slice(&0u32.to_le_bytes());
+            f.extend_from_slice(&(i as u32).to_le_bytes());
+        }
+    } else {
+        i16le(&mut f, 0);
+        i16le(&mut f, 0);
+    }
+    let pos = f.len() as u32;
+    f[pec_ptr..pec_ptr + 4].copy_from_slice(&pos.to_le_bytes());
+    write_pec(&mut f, name, cmds, threads);
+
+    // After the PEC block: the PEC color list again, a blank 0x90-byte picture
+    // per color block, and each color block's thread as red, green, blue.
+    let listed = pec_slots.len().min(127);
+    if listed > 0 {
+        f.push((listed - 1) as u8);
+        f.extend(pec_slots[..listed].iter().map(|&i| i as u8));
+    }
+    let used = if listed > 0 { listed + 1 } else { 0 };
+    f.extend(std::iter::repeat_n(0x20, 128 - used));
+    f.extend(std::iter::repeat_n(0, 0x90 * listed));
+    for &[r, g, bl] in &threads[..listed] {
+        f.extend_from_slice(&[r, g, bl]);
+    }
+    i16le(&mut f, 0);
+    f
+}
+
+#[cfg(test)]
+mod v6_tests {
+    use super::*;
+    use crate::design::{Block, Run};
+    use crate::formats::read::read_stitch_file;
+    use crate::geom::P;
+
+    /// Red, blue, then red again: three color blocks, two threads.
+    fn sample() -> Design {
+        let run = |pts: &[(f64, f64)]| Run {
+            pts: pts.iter().map(|&(x, y)| P::new(x, y)).collect(),
+            trim_before: true,
+        };
+        let block = |color, pts: &[(f64, f64)]| Block {
+            color,
+            runs: vec![run(pts)],
+        };
+        Design {
+            name: "Badge".into(),
+            blocks: vec![
+                block(
+                    [237, 23, 31],
+                    &[(-200.0, 0.0), (-150.0, 30.0), (-100.0, 0.0)],
+                ),
+                block(
+                    [10, 85, 163],
+                    &[(0.0, -300.0), (40.0, -260.0), (300.0, -300.0)],
+                ),
+                block([237, 23, 31], &[(50.0, 50.0), (80.0, 50.0), (80.0, 200.0)]),
+            ],
+            ..Design::default()
+        }
+    }
+
+    fn u16_at(f: &[u8], at: usize) -> u16 {
+        u16::from_le_bytes([f[at], f[at + 1]])
+    }
+    fn u32_at(f: &[u8], at: usize) -> u32 {
+        u32::from_le_bytes(f[at..at + 4].try_into().unwrap())
+    }
+    fn hoop(opt: &ExportOptions) -> (u16, u16) {
+        let f = write_pes_with(&sample(), opt);
+        // Signature, PEC offset, hoop flag, "01", the name, four empty strings,
+        // then optimize hoop changes and custom page before the hoop.
+        let at = 8 + 4 + 2 + 2 + 1 + "Badge".len() + 4 + 4;
+        (u16_at(&f, at), u16_at(&f, at + 2))
+    }
+
+    #[test]
+    fn names_the_hoop_it_is_given() {
+        let f = write_pes_with(&sample(), &ExportOptions::default());
+        assert_eq!(&f[..8], b"#PES0060");
+        assert_eq!(&f[14..16], b"01");
+        assert_eq!(&f[16..22], b"\x05Badge");
+        let with = |w, h| ExportOptions {
+            hoop_mm: Some((w, h)),
+            ..Default::default()
+        };
+        assert_eq!(hoop(&with(130.0, 180.0)), (130, 180));
+        assert_eq!(hoop(&with(300.0, 200.0)), (300, 200));
+        assert_eq!(hoop(&with(99.6, 160.2)), (100, 160));
+        // The sample is 50 x 50 mm: the smallest standard hoop holds it.
+        assert_eq!(hoop(&ExportOptions::default()), (100, 100));
+        assert_eq!(hoop(&with(f64::NAN, 100.0)), (100, 100));
+    }
+
+    #[test]
+    fn picks_the_smallest_standard_hoop_that_holds_the_design() {
+        assert_eq!(hoop_for(None, 1000.0, 1000.0), (100, 100));
+        assert_eq!(hoop_for(None, 1200.0, 1000.0), (130, 180));
+        assert_eq!(hoop_for(None, 1500.0, 2500.0), (160, 260));
+        assert_eq!(hoop_for(None, 1900.0, 2900.0), (200, 300));
+        assert_eq!(hoop_for(None, 3400.0, 2010.0), (340, 210));
+    }
+
+    /// Machines sew from the PEC block: it is the version 1 file's, byte for
+    /// byte, and every reader finds the same stitches in it.
+    #[test]
+    fn sews_exactly_what_version_1_sews() {
+        let d = sample();
+        let v6 = write_pes(&d);
+        let cmds = stream(&d);
+        let threads: Vec<[u8; 3]> = d.blocks.iter().map(|b| b.color).collect();
+        let v1 = pes_from_stream(&d.name, &cmds, &threads);
+        let (pec6, pec1) = (u32_at(&v6, 8) as usize, u32_at(&v1, 8) as usize);
+        assert_eq!(&v6[pec6..pec6 + v1.len() - pec1], &v1[pec1..]);
+        let (a, b) = (
+            read_stitch_file(&v6, "pes").unwrap(),
+            read_stitch_file(&v1, "pes").unwrap(),
+        );
+        assert_eq!(a.blocks.len(), 3);
+        for (x, y) in a.blocks.iter().zip(&b.blocks) {
+            assert_eq!(x.runs, y.runs);
+            assert_eq!(x.color, y.color);
+        }
+    }
+
+    /// The thread list holds each thread once; the sewing segments and the
+    /// color log point into it, as PE-Design 6 writes them.
+    #[test]
+    fn segments_point_into_the_thread_list() {
+        let f = write_pes(&sample());
+        let mut at = 8 + 4 + 2 + 2 + 1 + "Badge".len() + 4 + 36 + 1 + 24 + 6;
+        assert_eq!(u16_at(&f, at), 2, "two distinct threads");
+        at += 2;
+        let mut colors = Vec::new();
+        for _ in 0..2 {
+            let n = f[at] as usize;
+            at += 1 + n;
+            colors.push([f[at], f[at + 1], f[at + 2]]);
+            assert_eq!(u32_at(&f, at + 4), 0xA);
+            at += 8;
+            for _ in 0..3 {
+                at += 1 + f[at] as usize;
+            }
+        }
+        assert_eq!(colors, [[237, 23, 31], [10, 85, 163]]);
+        assert_eq!(u16_at(&f, at), 1, "one block object");
+        let emb = f.windows(7).position(|w| w == b"CEmbOne").unwrap() + 7;
+        // The box on the 200 x 200 mm page centred at (1000, 1000): the
+        // sample spans x -200..300, y -300..200, so it is 500 x 500 around
+        // its own middle.
+        let bounds: Vec<u16> = (0..4).map(|i| u16_at(&f, emb + 2 * i)).collect();
+        assert_eq!(bounds, [750, 750, 1250, 1250]);
+        let seg = f.windows(7).position(|w| w == b"CSewSeg").unwrap() + 7;
+        let sections = u16_at(&f, seg - 9 - 4 - 2) as usize;
+        let (mut at, mut codes) = (seg, Vec::new());
+        for s in 0..sections {
+            codes.push(u16_at(&f, at + 2));
+            at += 6 + 4 * u16_at(&f, at + 4) as usize;
+            if s + 1 < sections {
+                assert_eq!(u16_at(&f, at), 0x8003);
+                at += 2;
+            }
+        }
+        codes.dedup();
+        assert_eq!(codes, [0, 1, 0]);
+        let changes = u16_at(&f, at) as usize;
+        let log: Vec<u16> = (0..changes)
+            .map(|i| u16_at(&f, at + 2 + 4 * i + 2))
+            .collect();
+        assert_eq!(log, [0, 1, 0]);
+        at += 2 + 4 * changes + 4;
+        // The sewing order: a zero, then (0, i) for each color change.
+        assert_eq!(u32_at(&f, at), 0);
+        for i in 0..changes {
+            assert_eq!(
+                (u32_at(&f, at + 4 + 8 * i), u32_at(&f, at + 8 + 8 * i)),
+                (0, i as u32)
+            );
+        }
+        assert_eq!(
+            at + 4 + 8 * changes,
+            u32_at(&f, 8) as usize,
+            "then the PEC block"
+        );
+    }
+
+    /// After the PEC block: the PEC color list padded to 128 bytes, a blank
+    /// picture per color block, each block's thread as red, green, blue, and
+    /// two zero bytes.
+    #[test]
+    fn ends_with_the_color_list_and_the_real_colors() {
+        let f = write_pes(&sample());
+        let tail = 128 + 3 * 0x90 + 3 * 3 + 2;
+        let t = &f[f.len() - tail..];
+        assert_eq!(t[0], 2, "three color blocks");
+        assert_eq!(t[1], t[3], "red twice");
+        assert!(t[4..128].iter().all(|&b| b == 0x20));
+        assert!(t[128..128 + 3 * 0x90].iter().all(|&b| b == 0));
+        assert_eq!(
+            &t[128 + 3 * 0x90..],
+            &[237, 23, 31, 10, 85, 163, 237, 23, 31, 0, 0]
+        );
+    }
+
+    #[test]
+    fn an_empty_design_is_still_a_file() {
+        let d = Design {
+            name: "Empty".into(),
+            ..Design::default()
+        };
+        let f = write_pes(&d);
+        assert_eq!(&f[..8], b"#PES0060");
+        assert!(read_stitch_file(&f, "pes").is_ok());
     }
 }
