@@ -177,3 +177,22 @@ Based on upstream commit `61ab4aaf7ebbbdbd22d4a8482c8e79182693dda4`.
 - `tests/svg_images.rs` (new): a local PNG or SVG an image names, `/dev/zero`,
   and a PNG, an SVG and a gzipped SVG inside `data:` URLs are not loaded,
   and the rest of the file still opens and can be added to a design.
+
+## 2026-11-29: an object can be come to with a jump and no cut
+
+- `src/params.rs`: `Params::jump_before` (`jumpbefore`, `jumpbefore=0`):
+  come to this object with a jump and no cut, as a machine file moves
+  between its own runs. Read, written back, inherited from a group like
+  `trim_before`. New test `jump_before_reads_and_writes_back`.
+- `src/design.rs`: such an object starts a run of its own with no cut
+  (`Run::trim_before` false), however near or far: it's never sewn across
+  (a short gap, Connect Gaps, a hand-drawn way, under its own satin) and
+  never cut, unless a cut is asked for (its `trim_before`, or `trim` on the
+  object before), which still wins. Joined satins, shortening travel and
+  the run-on under the next object treat it as a boundary, as they do
+  `trim_before`. New test `jump_before_comes_with_a_jump_and_no_cut_however_near`.
+- `src/formats/mod.rs`: a run of a shape sewn as digitized
+  (`Design::as_digitized`) that the plan comes to with a jump and no cut
+  gets no tie-in: the thread wasn't cut, as in the file. Every other run is
+  tied as before. New test
+  `a_run_sewn_as_digitized_after_an_uncut_jump_gets_no_tie_in`.

@@ -12,6 +12,9 @@
 // as drawn (`Kind::Manual`) in their order.
 // Modified for EmbroIQ, 2026-11-28: an appliqué's cover keeps its corners'
 // stitches within the satin split length, pull compensation included.
+// Modified for EmbroIQ, 2026-11-29: an object asking to be come to with a
+// jump (`Params::jump_before`, a placed machine file's own uncut move) starts
+// a run of its own with no cut, and is never sewn across, routed or cut.
 
 use crate::boolean;
 use crate::geom::{Bounds, FillRule, P, Polyline, dedupe, segment_inside};
@@ -2908,7 +2911,7 @@ fn joined_satin(shapes: &[Shape], order: &[usize], pos: usize) -> Option<(Vec<us
     // (Settings but for what happens after: that's the last one's to say.)
     let settings_of = |s: &Shape| {
         let mut p = s.params.clone();
-        (p.trim, p.stop, p.trim_before) = (None, None, None);
+        (p.trim, p.stop, p.trim_before, p.jump_before) = (None, None, None, None);
         format!("{p:?}")
     };
     let ends = |s: &Shape| s.params.trim == Some(true) || s.params.stop == Some(true);
@@ -2917,7 +2920,8 @@ fn joined_satin(shapes: &[Shape], order: &[usize], pos: usize) -> Option<(Vec<us
     for &j in &order[pos..] {
         let s = &shapes[j];
         if column(s).is_none()
-            || (!members.is_empty() && s.params.trim_before == Some(true))
+            || (!members.is_empty()
+                && (s.params.trim_before == Some(true) || s.params.jump_before == Some(true)))
             || s.groups != first.groups
             || s.color != first.color
             || settings_of(s) != settings
@@ -3137,6 +3141,7 @@ fn shorten_travel(shapes: &[Shape], order: &mut [usize]) {
             && p.end.is_none()
             && p.trim != Some(true)
             && p.trim_before != Some(true)
+            && p.jump_before != Some(true)
             && p.stop != Some(true)
             && p.colors.as_ref().is_none_or(|c| c.len() < 2)
             && satin_column(s).is_none()
@@ -3692,6 +3697,7 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
                     && sr.colors.is_empty()
                     && sr.stops.is_empty()
                     && shapes[j].params.trim_before != Some(true)
+                    && shapes[j].params.jump_before != Some(true)
                     && shape.params.trim != Some(true)
                     && shape.params.stop != Some(true)
             })
@@ -4616,7 +4622,10 @@ fn plan_shown(name: &str, shapes: &[Shape], opt: &PlanOptions, cache: &mut PlanC
                 let start = pts[0];
                 let mut trim_before = false;
                 let (travel_block, travel_run) = (block_index, block.runs.len().saturating_sub(1));
-                if let (Some(prev), Some(run)) = (cursor, block.runs.last_mut()) {
+                // A machine file's own move to here, uncut: a jump to a run
+                // of its own, as the file sews it (a cut asked for wins).
+                let jumps = !same_shape && !force_trim && shape.params.jump_before == Some(true);
+                if !jumps && let (Some(prev), Some(run)) = (cursor, block.runs.last_mut()) {
                     let (mut across, mut bridged) = connect(prev, start, force_trim, same_shape);
                     // The way drawn for it by hand, from the object before:
                     // sewn as drawn, whatever the planner would have done
@@ -8168,6 +8177,68 @@ mod tests {
         s.part = Part::Stroke;
         let d = plan("t", &[s], &PlanOptions::default());
         assert_eq!(d.blocks[0].runs[0].pts, pts);
+    }
+
+    #[test]
+    fn jump_before_comes_with_a_jump_and_no_cut_however_near() {
+        // Two pieces of a machine file in one thread, `gap` units apart.
+        let piece = |x: f64| {
+            let mut s = shape(
+                Geometry::Stroke {
+                    lines: vec![(
+                        (0..=10).map(|k| P::new(x + k as f64 * 20.0, 0.0)).collect(),
+                        false,
+                    )],
+                    width: 1.0,
+                },
+                Kind::Manual,
+                [0, 0, 0],
+            );
+            s.part = Part::Stroke;
+            s
+        };
+        let runs = |d: &Design| -> Vec<(usize, bool)> {
+            d.blocks
+                .iter()
+                .flat_map(|b| &b.runs)
+                .map(|r| (r.pts.len(), r.trim_before))
+                .collect()
+        };
+        for (gap, connect) in [(8.0, 0.0), (50.0, 0.0), (50.0, 100.0), (500.0, 1000.0)] {
+            let opt = PlanOptions {
+                connect,
+                ..PlanOptions::default()
+            };
+            let a = piece(0.0);
+            let mut b = piece(200.0 + gap);
+            b.params.jump_before = Some(true);
+            let d = plan("p", &[a.clone(), b.clone()], &opt);
+            // Each piece's own points, as drawn, and nothing sewn across or cut.
+            assert_eq!(runs(&d), [(11, false), (11, false)], "{gap} {connect}");
+            let own: Polyline = (0..=10)
+                .map(|k| P::new(200.0 + gap + k as f64 * 20.0, 0.0))
+                .collect();
+            assert_eq!(d.blocks[0].runs[1].pts, own);
+            assert!(
+                d.bridges.is_empty() && d.travels.is_empty(),
+                "{gap} {connect}"
+            );
+            // Without it the planner decides as before: sewn across, or cut.
+            b.params.jump_before = None;
+            let usual = runs(&plan("p", &[a.clone(), b.clone()], &opt));
+            assert!(usual.len() == 1 || usual[1].1, "{gap} {connect}: {usual:?}");
+            // A cut asked for still wins: before this one, or after the one before.
+            b.params.jump_before = Some(true);
+            b.params.trim_before = Some(true);
+            assert_eq!(
+                runs(&plan("p", &[a.clone(), b.clone()], &opt)),
+                [(11, false), (11, true)]
+            );
+            b.params.trim_before = None;
+            let mut cut = a.clone();
+            cut.params.trim = Some(true);
+            assert_eq!(runs(&plan("p", &[cut, b], &opt)), [(11, false), (11, true)]);
+        }
     }
 
     #[test]
