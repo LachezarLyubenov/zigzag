@@ -232,3 +232,18 @@ Based on upstream commit `61ab4aaf7ebbbdbd22d4a8482c8e79182693dda4`.
 - `src/formats/plan.rs`: plan files are version 2 and carry the hoop, so a
   machine file written from one is still the app's own byte for byte;
   version 1 files still read (no hoop).
+## 2026-11-29: a JEF cut before a short move is kept
+
+- `src/formats/more.rs`: JEF has no cut of its own; machines (and
+  `read_jef`) take three jumps in a row as one (`JUMPS_FOR_TRIM`). A cut
+  that a move follows was written as just the move's jumps, so a cut before
+  a move of 25.4 mm or less (one or two jumps of at most 12.7 mm) was lost:
+  the machine moved on with the thread. `jef_cut_jumps` pads such a cut with
+  jumps of nothing to three, written before the move at the spot of the cut
+  (pyembroidery's command trim), and the header counts them. A cut with no
+  move gets three, as before; one before a longer move, a change of thread or
+  the end gets none, as before. New test
+  `a_cut_before_a_move_is_kept_in_every_format`;
+  `a_cut_before_a_move_is_padded_to_three_jumps_in_jef` (was
+  `a_cut_before_a_move_writes_nothing_more`, which held the lost cut) and
+  `a_jef_header_counts_a_cut_with_no_move` cover the padding.
