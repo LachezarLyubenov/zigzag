@@ -38,3 +38,10 @@ VectorCraft (https://github.com/storytold/vectorcraft)
   bending (src/studio/path_edit.rs), typed lengths with units and arithmetic
   and the inch ruler steps (src/studio/units.rs), and the Measure tool
   (src/studio/view_tools.rs).
+
+EmbroidePy samples (https://github.com/EmbroidePy/samples)
+  Copyright (c) 2019 EmbroidePy
+  Licensed under the MIT License (tests/data/pes/LICENSE-EmbroidePy-samples).
+  Test data only, not built into zigzag: tests/data/pes/random1-brother-v6.pes,
+  a PES version 6 file saved by Brother's PE-Design 6, which the version 6
+  writer's tests compare against (src/formats/pes.rs).

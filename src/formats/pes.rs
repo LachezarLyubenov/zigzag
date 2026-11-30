@@ -6,7 +6,7 @@
 // Modified for EmbroIQ, 2026-11-28: a cut that no move follows is written as a
 // move of nothing flagged as a cut, instead of being left out.
 // Modified for EmbroIQ, 2026-11-29: PES files are written as version 6 with the
-// design's hoop, laid out as PE-Design 6 lays out its own files (see pes6.rs).
+// design's hoop, laid out as PE-Design 6 lays out its own files (`pes_v6_from_stream`).
 
 use super::pec_data::PEC_ICON_BLANK;
 use super::{
@@ -490,7 +490,7 @@ pub fn pes_v6_from_stream(
 
     let pec_ptr = f.len();
     f.extend_from_slice(&[0; 4]);
-    i16le(&mut f, 1); // the hoop is not 100 x 100 (the fields below say which)
+    i16le(&mut f, 1); // 1 whatever the hoop, as PE-Design 6 writes it: the fields below name it
     f.extend_from_slice(b"01");
     pes_string_8(&mut f, name);
     for _ in 0..4 {
@@ -771,5 +771,216 @@ mod v6_tests {
         let f = write_pes(&d);
         assert_eq!(&f[..8], b"#PES0060");
         assert!(read_stitch_file(&f, "pes").is_ok());
+    }
+
+    /// A version 6 file's fields, read the way PE-Design 6 lays them out.
+    #[derive(Debug, PartialEq)]
+    struct V6 {
+        subversion: [u8; 2],
+        strings: Vec<Vec<u8>>,
+        page: Vec<u16>,
+        /// Catalogue, description, brand, chart; and the color.
+        threads: Vec<(Vec<Vec<u8>>, [u8; 3])>,
+        bounds: Vec<u16>,
+        translate: (f32, f32),
+        sizes: Vec<u16>,
+        /// The thread code of each section, and of each color log entry.
+        codes: Vec<u16>,
+        log: Vec<u16>,
+        order: Vec<u8>,
+        /// After the PEC block: the color list (128 bytes), and the colors.
+        tail_list: Vec<u8>,
+        tail_colors: Vec<u8>,
+    }
+
+    fn string8(f: &[u8], at: &mut usize) -> Vec<u8> {
+        let n = f[*at] as usize;
+        let s = f[*at + 1..*at + 1 + n].to_vec();
+        *at += 1 + n;
+        s
+    }
+
+    fn f32_at(f: &[u8], at: usize) -> f32 {
+        f32::from_le_bytes(f[at..at + 4].try_into().unwrap())
+    }
+
+    fn parse(f: &[u8]) -> V6 {
+        assert_eq!(&f[..8], b"#PES0060");
+        let pec = u32_at(f, 8) as usize;
+        assert_eq!(u16_at(f, 12), 1);
+        let mut at = 16;
+        let strings = (0..5).map(|_| string8(f, &mut at)).collect();
+        let page = (0..18).map(|i| u16_at(f, at + 2 * i)).collect();
+        at += 36;
+        assert_eq!(f[at], 0, "no picture");
+        at += 1;
+        let affine: Vec<f32> = (0..6).map(|i| f32_at(f, at + 4 * i)).collect();
+        assert_eq!(affine, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+        at += 24;
+        assert_eq!(
+            (u16_at(f, at), u16_at(f, at + 2), u16_at(f, at + 4)),
+            (0, 0, 0)
+        );
+        at += 6;
+        let count = u16_at(f, at) as usize;
+        at += 2;
+        let mut threads = Vec::new();
+        for _ in 0..count {
+            let catalogue = string8(f, &mut at);
+            let color = [f[at], f[at + 1], f[at + 2]];
+            assert_eq!((f[at + 3], u32_at(f, at + 4)), (0, 0xA));
+            at += 8;
+            let mut strs = vec![catalogue];
+            strs.extend((0..3).map(|_| string8(f, &mut at)));
+            threads.push((strs, color));
+        }
+        assert_eq!(u16_at(f, at), 1, "one block object");
+        assert_eq!(&f[at + 2..at + 15], b"\xff\xff\x00\x00\x07\x00CEmbOne");
+        at += 15;
+        let bounds: Vec<u16> = (0..8).map(|i| u16_at(f, at + 2 * i)).collect();
+        assert_eq!(bounds[..4], bounds[4..], "the box, twice");
+        at += 16;
+        let affine: Vec<f32> = (0..6).map(|i| f32_at(f, at + 4 * i)).collect();
+        assert_eq!(affine[..4], [1.0, 0.0, 0.0, 1.0]);
+        at += 24;
+        let sizes = (0..5).map(|i| u16_at(f, at + 2 * i)).collect();
+        at += 10 + 8;
+        let sections = u16_at(f, at) as usize;
+        assert_eq!(&f[at + 2..at + 15], b"\xff\xff\x00\x00\x07\x00CSewSeg");
+        at += 15;
+        let mut codes = Vec::new();
+        for s in 0..sections {
+            codes.push(u16_at(f, at + 2));
+            at += 6 + 4 * u16_at(f, at + 4) as usize;
+            if s + 1 < sections {
+                assert_eq!(u16_at(f, at), 0x8003);
+                at += 2;
+            }
+        }
+        let n = u16_at(f, at) as usize;
+        let log = (0..n).map(|i| u16_at(f, at + 2 + 4 * i + 2)).collect();
+        at += 2 + 4 * n;
+        assert_eq!((u16_at(f, at), u16_at(f, at + 2)), (0, 0), "no more blocks");
+        at += 4;
+        let order = f[at..pec].to_vec();
+        // The PEC block: header, stitches, then a picture per color and one more.
+        let colors = f[pec + 48] as usize + 1;
+        let stitches = pec + 512;
+        let len = u32::from_le_bytes([f[stitches + 2], f[stitches + 3], f[stitches + 4], 0]);
+        let end = stitches + len as usize + 228 * (colors + 1);
+        let tail = &f[end..];
+        assert_eq!(tail.len(), 128 + 0x90 * colors + 3 * colors + 2);
+        assert_eq!(&tail[tail.len() - 2..], &[0, 0]);
+        V6 {
+            subversion: [f[14], f[15]],
+            strings,
+            page,
+            threads,
+            bounds: bounds[..4].to_vec(),
+            translate: (affine[4], affine[5]),
+            sizes,
+            codes,
+            log,
+            order,
+            tail_list: tail[..128].to_vec(),
+            tail_colors: tail[128 + 0x90 * colors..tail.len() - 2].to_vec(),
+        }
+    }
+
+    /// The fields PE-Design 6 writes for a 130 x 180 hoop.
+    const PE_DESIGN_PAGE: [u16; 18] = [
+        1, 0, 130, 180, 0, 200, 200, 100, 100, 100, 7, 19, 1, 1, 1, 5, 1, 0,
+    ];
+
+    #[test]
+    fn writes_every_page_field_and_thread_string_as_pe_design() {
+        let opt = ExportOptions {
+            hoop_mm: Some((130.0, 180.0)),
+            ..Default::default()
+        };
+        let d = sample();
+        let v = parse(&write_pes_with(&d, &opt));
+        assert_eq!(&v.subversion, b"01");
+        assert_eq!(v.page, PE_DESIGN_PAGE);
+        let empty: Vec<Vec<u8>> = vec![b"Badge".to_vec(), vec![], vec![], vec![], vec![]];
+        assert_eq!(v.strings, empty);
+        // Each thread names its PEC palette slot (as the PEC block's color
+        // list has it), with no description, brand "PES" and no chart.
+        let threads: Vec<[u8; 3]> = d.blocks.iter().map(|b| b.color).collect();
+        let slots = unique_palette(&threads);
+        assert_ne!(slots[0], slots[1]);
+        for (k, (strs, _)) in v.threads.iter().enumerate() {
+            let catalogue = format!("{:03}", slots[k]);
+            assert_eq!(
+                strs,
+                &[catalogue.into_bytes(), vec![], b"PES".to_vec(), vec![]]
+            );
+        }
+        assert_eq!(
+            v.threads[0].0[0],
+            format!("{:03}", v.tail_list[1]).into_bytes()
+        );
+    }
+
+    /// A box of half units (a 947 x 969 design, as random1): the box on the
+    /// page rounds half up as PE-Design does, and the translation puts the
+    /// design's bottom-left corner on the page.
+    #[test]
+    fn places_a_half_unit_box_as_pe_design() {
+        let d = Design {
+            name: "Half".into(),
+            blocks: vec![Block {
+                color: [237, 23, 31],
+                runs: vec![Run {
+                    pts: vec![P::new(0.0, 0.0), P::new(947.0, 0.0), P::new(947.0, 969.0)],
+                    trim_before: true,
+                }],
+            }],
+            ..Design::default()
+        };
+        let v = parse(&write_pes(&d));
+        // left = -473.5, top = -484.5, right = 473.5, bottom = 484.5.
+        assert_eq!(v.bounds, [527, 516, 1474, 1485]);
+        assert_eq!(v.translate, (526.5, 1484.5));
+        assert_eq!(v.sizes, [1, 0, 0, 947, 969]);
+    }
+
+    /// PE-Design 6's own file (EmbroidePy samples, MIT; tests/data/pes),
+    /// read and written again on its hoop: every field the layout defines is
+    /// PE-Design's. Left out, as the write-up says: the name and thread
+    /// strings (PE-Design writes Brother catalogue numbers) and the extra
+    /// first section (the move from the origin, as version 1 writes it).
+    #[test]
+    fn rewrites_a_pe_design_6_file_with_pe_designs_fields() {
+        let original = include_bytes!("../../tests/data/pes/random1-brother-v6.pes");
+        let theirs = parse(original);
+        let mut d = crate::formats::repair::check(original, "pes")
+            .unwrap()
+            .original;
+        d.name.clear();
+        let opt = ExportOptions {
+            hoop_mm: Some((130.0, 180.0)),
+            ..Default::default()
+        };
+        let ours = parse(&write_pes_with(&d, &opt));
+        assert_eq!(theirs.page, PE_DESIGN_PAGE);
+        assert_eq!(ours.subversion, theirs.subversion);
+        assert_eq!(ours.strings, theirs.strings);
+        assert_eq!(ours.page, theirs.page);
+        let colors = |v: &V6| v.threads.iter().map(|t| t.1).collect::<Vec<_>>();
+        assert_eq!(colors(&ours), colors(&theirs));
+        assert_eq!(ours.bounds, theirs.bounds);
+        assert_eq!(ours.translate, theirs.translate);
+        assert_eq!(ours.sizes, theirs.sizes);
+        let runs = |c: &[u16]| {
+            let mut c = c.to_vec();
+            c.dedup();
+            c
+        };
+        assert_eq!(runs(&ours.codes), runs(&theirs.codes));
+        assert_eq!(ours.log, theirs.log);
+        assert_eq!(ours.order, theirs.order);
+        assert_eq!(ours.tail_list, theirs.tail_list);
+        assert_eq!(ours.tail_colors, theirs.tail_colors);
     }
 }

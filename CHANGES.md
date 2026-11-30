@@ -232,3 +232,16 @@ Based on upstream commit `61ab4aaf7ebbbdbd22d4a8482c8e79182693dda4`.
 - `src/formats/plan.rs`: plan files are version 2 and carry the hoop, so a
   machine file written from one is still the app's own byte for byte;
   version 1 files still read (no hoop).
+
+## 2026-11-30: PES version 6, review follow-up
+
+- `src/formats/pes.rs`: tests for every field a version 6 file defines: all
+  18 hoop and page values, each thread entry's strings, a box of half units
+  (rounded half up on the page) with its translation, and a golden test that
+  reads PE-Design 6's own `random1-brother-v6.pes`, writes it again on its
+  130 x 180 hoop and checks the page values, thread colors, box,
+  translation, sizes, thread codes, color log, sewing order and the color
+  list and colors after the PEC block against PE-Design's. Two comments
+  corrected. No change to what is written.
+- `tests/data/pes/`: that file and its MIT licence (EmbroidePy samples);
+  `NOTICE` names it.
