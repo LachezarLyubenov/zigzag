@@ -1,3 +1,4 @@
+// Modified for EmbroIQ, 2026-12-09: preserve explicit alpha holes alongside white thread.
 //! The logo pipeline end to end: raster in, painted vector shapes out.
 
 use super::field::{blur_plane, upsample};
@@ -76,11 +77,11 @@ fn style(params: &TraceParams) -> Style {
     }
 }
 
-/// Transparent regions fully enclosed by artwork (letters knocked out of a badge) become white, so
-/// the logo is still right on a dark background. Works on coverage planes in place.
-fn fill_knockouts(planes: &mut [Vec<f32>], w: usize, h: usize, white: usize, transparent: usize) {
+/// Preserve enclosed transparency on request, returning whether contours must cut holes.
+/// Otherwise transfer its coverage to white, as for a printed knockout.
+fn handle_knockouts(planes: &mut [Vec<f32>], w: usize, h: usize, white: usize, transparent: usize, preserve: bool) -> bool {
     let n = w * h;
-    let Some(t) = planes.get(transparent) else { return };
+    let Some(t) = planes.get(transparent) else { return false };
     let seed: Vec<bool> = t.iter().take(n).map(|&v| v > 0.2).collect();
     // Components of "mostly transparent" pixels; the ones touching the border are the outside.
     let mut comp = vec![0u32; n];
@@ -121,6 +122,9 @@ fn fill_knockouts(planes: &mut [Vec<f32>], w: usize, h: usize, white: usize, tra
         }
         outside.push(touches);
     }
+    if preserve {
+        return outside.iter().skip(1).any(|touches| !touches);
+    }
     let enclosed: Vec<bool> = comp.iter().map(|&c| c != 0 && !outside.get(c as usize).copied().unwrap_or(true)).collect();
     // Grow by one pixel so the blended edge pixels around a knockout come with it.
     let mut grown = enclosed.clone();
@@ -148,6 +152,7 @@ fn fill_knockouts(planes: &mut [Vec<f32>], w: usize, h: usize, white: usize, tra
             }
         }
     }
+    false
 }
 
 fn pad_plane(plane: &[f32], w: usize, h: usize, outside: f32) -> Vec<f32> {
@@ -431,7 +436,8 @@ pub(crate) fn trace_logo(img: &Raster, params: &TraceParams, max_anchors: usize)
     };
     let (white, transparent) = (palette.len(), palette.len() + 1);
     let aliased = soften_if_aliased(&mut planes, w, h);
-    fill_knockouts(&mut planes, w, h, white, transparent);
+    let preserved = handle_knockouts(&mut planes, w, h, white, transparent, params.preserve_transparent_holes);
+    let cut_holes = params.ignore_white || preserved;
     let n = w * h;
     let dominant: Vec<u8> = (0..n)
         .map(|i| (0..planes.len()).max_by(|&a, &b| plane_at(&planes, a, i).total_cmp(&plane_at(&planes, b, i))).unwrap_or(transparent) as u8)
@@ -488,8 +494,8 @@ pub(crate) fn trace_logo(img: &Raster, params: &TraceParams, max_anchors: usize)
             if a2.abs() / 2.0 < min_area {
                 continue;
             }
-            // Holes are cut only under Ignore White; otherwise white and the other colors are traced as their own shapes.
-            if a2 >= 0.0 && !params.ignore_white {
+            // A separate white shape can cover ink below it; exposed fabric cannot.
+            if a2 >= 0.0 && !cut_holes {
                 continue;
             }
             // More real outlines than we will fit is refused, not silently truncated.
@@ -500,7 +506,7 @@ pub(crate) fn trace_logo(img: &Raster, params: &TraceParams, max_anchors: usize)
             if a2 < 0.0 { outers.push((a2.abs() / 2.0, pts)) } else { holes.push(pts) }
         }
         // Each hole belongs to the smallest outline that contains it, and to no other.
-        let owner: Vec<Option<usize>> = if params.ignore_white {
+        let owner: Vec<Option<usize>> = if cut_holes {
             holes
                 .iter()
                 .map(|hole| {

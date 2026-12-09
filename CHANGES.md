@@ -260,3 +260,7 @@ Based on upstream commit `61ab4aaf7ebbbdbd22d4a8482c8e79182693dda4`.
   `a_cut_before_a_move_is_padded_to_three_jumps_in_jef` (was
   `a_cut_before_a_move_writes_nothing_more`, which held the lost cut) and
   `a_jef_header_counts_a_cut_with_no_move` cover the padding.
+
+## 2026-12-09: distinguish opaque white ink from enclosed transparency
+
+The embroidery Shapes tracer preserves alpha openings when retaining white. The vendored logo tracer keeps its existing knockout policy by default. A mixed badge regression covers both treatments in one trace.

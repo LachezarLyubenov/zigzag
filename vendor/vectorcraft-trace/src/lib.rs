@@ -1,3 +1,4 @@
+// Modified for EmbroIQ, 2026-12-09: preserve explicit alpha holes alongside white thread.
 //! VectorCraft Image Trace: raster → vector.
 //!
 //! A clean-room tracer built from the published ideas behind bitmap tracers (the potrace paper
@@ -292,6 +293,9 @@ pub struct TraceParams {
     /// Ignore Color: drop the areas of one colour (no background shape): white, unless
     /// `ignore_color` names another.
     pub ignore_white: bool,
+    /// Keep enclosed transparency as unpainted space in a flat logo that includes white ink.
+    #[serde(skip)]
+    pub preserve_transparent_holes: bool,
     /// The colour Ignore Color leaves out (`#rrggbb`): the palette colours within about 30 levels
     /// of it. `None` is white. (Flat Logo mode leaves out white only.)
     pub ignore_color: Option<String>,
@@ -335,6 +339,7 @@ impl Default for TraceParams {
             noise: 25,
             method: Method::Abutting,
             ignore_white: false,
+            preserve_transparent_holes: false,
             ignore_color: None,
             snap_curves_to_lines: false,
             shapes: false,

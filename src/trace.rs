@@ -1,3 +1,4 @@
+// Modified for EmbroIQ, 2026-12-09: preserve explicit alpha holes alongside white thread.
 //! Raster logos (PNG, JPEG, WebP, GIF, BMP, TIFF) traced into SVG artwork for
 //! stitching, with VectorCraft's Image Trace (vendor/vectorcraft-trace).
 //!
@@ -150,6 +151,7 @@ pub fn trace(img: &Image, o: &TraceOptions) -> Result<Traced> {
     };
     let logo_params = TraceParams {
         mode: Mode::Logo,
+        preserve_transparent_holes: !o.remove_background,
         colors: colors.unwrap_or(8),
         paths: detail,
         corners: 50.0,
@@ -400,6 +402,29 @@ mod tests {
             t.colors
         );
         assert!(t.svg.contains("#c80000") && t.svg.contains("#0000b4"));
+    }
+
+    #[test]
+    fn opaque_white_and_a_transparent_opening_remain_distinct() {
+        let raster = Raster::from_fn(120, 80, |x, y| {
+            if !(10..110).contains(&x) || !(10..70).contains(&y)
+                || ((70..90).contains(&x) && (30..50).contains(&y))
+            {
+                [0, 0, 0, 0]
+            } else if (30..50).contains(&x) && (30..50).contains(&y) {
+                [255; 4]
+            } else {
+                [16, 96, 160, 255]
+            }
+        });
+        let options = TraceOptions { remove_background: false, ..TraceOptions::default() };
+        let traced = trace(&Image { raster }, &options).unwrap();
+        assert!(traced.colors.contains(&[255; 3]));
+        assert_eq!(traced.shapes, 2);
+        let doc = crate::document::Document::from_svg(&traced.svg, "badge", None).unwrap();
+        assert!(doc.shapes.iter().any(|shape| matches!(
+            &shape.geometry, crate::svg::Geometry::Fill { rings, .. } if rings.len() >= 2
+        )));
     }
 
     #[test]
