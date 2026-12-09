@@ -264,3 +264,16 @@ Based on upstream commit `61ab4aaf7ebbbdbd22d4a8482c8e79182693dda4`.
 ## 2026-12-09: distinguish opaque white ink from enclosed transparency
 
 The embroidery Shapes tracer preserves alpha openings when retaining white. The vendored logo tracer keeps its existing knockout policy by default. A mixed badge regression covers both treatments in one trace.
+
+## 2026-12-09: repeated ids and id edits in one pass
+
+- `src/document/mod.rs`: `prepare_ids` (every open, paste and place) and
+  `render_xml` (every save) gave a repeated id the next free `_#N` suffix by
+  counting up from 2 each time, so n elements sharing an id cost n² lookups:
+  20,000 (220 KB) took 14 s to open. Each base now remembers where its last
+  search ended; the ids given are the same. Both then applied their edits one
+  at a time from the end, moving the rest of the text for each: an edit per
+  element of a large file took minutes. The new `splice` writes them in one
+  pass, in the same order. New tests
+  `ids_repeated_thousands_of_times_get_the_next_free_suffix` and
+  `a_splice_matches_replacing_from_the_end`.

@@ -11,6 +11,9 @@
 // digitized keeps its ties and gains none, and sews in its own order.
 // Modified for EmbroIQ, 2026-11-28: trim and stop turned off on an object are
 // saved where a group turns them on (`trim=0`, `stop=0`), as trim before is.
+// Modified for EmbroIQ, 2026-12-09: ids repeated thousands of times get their
+// `_#N` suffixes in one pass, and a file's id edits are spliced in one pass
+// (`prepare_ids`, `render_xml`, `splice`).
 
 use crate::formats::Lock;
 use crate::geom::P;
@@ -1029,6 +1032,7 @@ impl Document {
             self.shapes.iter().map(|s| (s.id.clone(), s.part)).collect();
         let write_order = doc_order != current;
 
+        let mut next_suffix: HashMap<String, usize> = HashMap::new();
         let mut used: HashSet<String> = doc
             .descendants()
             .filter(|n| n.is_element() && !DRAWABLE.contains(&n.tag_name().name()))
@@ -1132,11 +1136,18 @@ impl Document {
             } else {
                 parts.join("_")
             };
+            // Each base's suffix search starts where its last one ended, as
+            // in `prepare_ids`.
             let mut new_id = base.clone();
-            let mut k = 2;
-            while used.contains(&new_id) {
-                new_id = format!("{base}_#{k}");
-                k += 1;
+            if used.contains(&new_id) {
+                let k = next_suffix.entry(base.clone()).or_insert(2);
+                loop {
+                    new_id = format!("{base}_#{k}");
+                    *k += 1;
+                    if !used.contains(&new_id) {
+                        break;
+                    }
+                }
             }
             used.insert(new_id.clone());
             if new_id != id {
@@ -1176,12 +1187,7 @@ impl Document {
                 }
             },
         }
-        let mut xml = self.xml.clone();
-        edits.sort_by_key(|e| std::cmp::Reverse(e.0.start));
-        for (range, text) in edits {
-            xml.replace_range(range, &text);
-        }
-        Ok((xml, renames))
+        Ok((splice(&self.xml, edits), renames))
     }
 
     /// Plan options for this document's settings.
@@ -1551,15 +1557,20 @@ fn prepare_ids(xml: &str, counter: &mut usize) -> Result<(String, usize)> {
             return id;
         }
     };
-    // A repeated id: keep the name and settings, add a `_#N` suffix.
-    let repeat = |value: &str, seen: &mut HashSet<String>| {
+    // A repeated id: keep the name and settings, add a `_#N` suffix. Each
+    // base's search starts where its last one ended: the suffixes below were
+    // taken then and still are, so starting at 2 each time would only make
+    // n repeats of an id cost n² lookups.
+    let mut next_suffix: HashMap<String, usize> = HashMap::new();
+    let mut repeat = |value: &str, seen: &mut HashSet<String>| {
         let base = value.rsplit_once("_#").map_or(value, |(b, _)| b);
-        let mut k = 2;
+        let k = next_suffix.entry(base.to_string()).or_insert(2);
         let mut id = format!("{base}_#{k}");
         while all_ids.contains(id.as_str()) || seen.contains(&id) {
-            k += 1;
+            *k += 1;
             id = format!("{base}_#{k}");
         }
+        *k += 1;
         seen.insert(id.clone());
         id
     };
@@ -1619,19 +1630,75 @@ fn prepare_ids(xml: &str, counter: &mut usize) -> Result<(String, usize)> {
             }
         }
     }
-    let mut out = xml.to_string();
-    edits.sort_by_key(|e| std::cmp::Reverse(e.0.start));
     let n = edits.len();
-    for (r, t) in edits {
-        out.replace_range(r, &t);
+    Ok((splice(xml, edits), n))
+}
+
+/// `xml` with each range replaced by its text, in one pass: replacing them
+/// one by one moves the rest of the text each time, which for an edit per
+/// element of a large file takes minutes. The ranges don't overlap; texts
+/// at the same point come out in the reverse of their order in `edits`, as
+/// replacing them one by one from the end did.
+fn splice(xml: &str, edits: Vec<(std::ops::Range<usize>, String)>) -> String {
+    let mut edits: Vec<(usize, (std::ops::Range<usize>, String))> =
+        edits.into_iter().enumerate().collect();
+    edits.sort_by_key(|(i, (r, _))| (r.start, std::cmp::Reverse(*i)));
+    let added: usize = edits.iter().map(|(_, (_, t))| t.len()).sum();
+    let mut out = String::with_capacity(xml.len() + added);
+    let mut at = 0;
+    for (_, (r, t)) in edits {
+        out.push_str(&xml[at..r.start]);
+        out.push_str(&t);
+        at = r.end;
     }
-    Ok((out, n))
+    out.push_str(&xml[at..]);
+    out
 }
 
 use crate::geom::{affine_inv as mat_inv, affine_mul as mat_mul};
 
 #[cfg(test)]
 mod tests {
+    /// 40,000 elements sharing an id each get the next free suffix, as
+    /// before, in one pass.
+    #[test]
+    fn ids_repeated_thousands_of_times_get_the_next_free_suffix() {
+        let n = 40_000;
+        let body = r#"<rect id="leaf" width="1" height="1"/>"#.repeat(n);
+        let xml =
+            format!(r#"<svg xmlns="http://www.w3.org/2000/svg"><rect id="leaf_#3"/>{body}</svg>"#);
+        let (out, edits) = super::prepare_ids(&xml, &mut 0).unwrap();
+        assert_eq!(edits, n - 1);
+        let doc = roxmltree::Document::parse(&out).unwrap();
+        let ids: Vec<&str> = doc
+            .descendants()
+            .filter_map(|e| e.attribute("id"))
+            .collect();
+        assert_eq!(&ids[..4], ["leaf_#3", "leaf", "leaf_#2", "leaf_#4"]);
+        assert_eq!(ids[n], format!("leaf_#{}", n + 1));
+        let unique: std::collections::HashSet<&str> = ids.iter().copied().collect();
+        assert_eq!(unique.len(), ids.len());
+    }
+
+    #[test]
+    fn a_splice_matches_replacing_from_the_end() {
+        let xml = "<a><b/><c/></a>";
+        let edits = vec![
+            (2..2, " x".to_string()),
+            (5..5, " y".to_string()),
+            (2..2, " z".to_string()),
+            (7..11, "<d/>".to_string()),
+        ];
+        let mut by_hand = xml.to_string();
+        let mut from_end = edits.clone();
+        from_end.sort_by_key(|e| std::cmp::Reverse(e.0.start));
+        for (r, t) in from_end {
+            by_hand.replace_range(r, &t);
+        }
+        assert_eq!(super::splice(xml, edits), by_hand);
+        assert_eq!(by_hand, "<a z x><b y/><d/></a>");
+    }
+
     /// What Blend comes to on the designs in `ZIGZAG_DESIGNS`: the cuts
     /// with it off, and at 6 and 12 mm (with the gaps it sews across).
     #[test]
