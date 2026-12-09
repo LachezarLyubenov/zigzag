@@ -423,7 +423,7 @@ mod tests {
         assert_eq!(traced.shapes, 2);
         let doc = crate::document::Document::from_svg(&traced.svg, "badge", None).unwrap();
         assert!(doc.shapes.iter().any(|shape| matches!(
-            &shape.geometry, crate::svg::Geometry::Fill { rings, .. } if rings.len() >= 2
+            &shape.geometry, crate::svg::Geometry::Fill { rings, .. } if rings.len() == 2
         )));
     }
 
