@@ -7,6 +7,8 @@
 // where sewing starts and the stitch it lands with, not a stitch across;
 // every design in a VP3 is read, not only the first.
 // Modified for EmbroIQ, 2026-11-29: tests for a JEF cut before a short move.
+// Modified for EmbroIQ, 2026-12-10: a test that a VP3 of three threads reads
+// back on its stitches.
 
 use super::jef_data::JEF_PALETTE;
 use super::pec_data::PEC_PALETTE;
@@ -825,6 +827,46 @@ mod tests {
                 // (VP3 stores the thread's own RGB.)
                 let colors: Vec<[u8; 3]> = f.blocks.iter().map(|b| b.color).collect();
                 assert_eq!(colors, [[237, 23, 31], [10, 85, 163]]);
+            }
+        }
+    }
+
+    /// A VP3 of an odd width and height (its center on a half unit) puts every
+    /// thread's stitches where they were, on both sides of the center.
+    #[test]
+    fn a_vp3_of_three_threads_reads_back_on_its_stitches() {
+        let run = |pts: &[(f64, f64)]| Run {
+            pts: pts.iter().map(|&(x, y)| P::new(x, y)).collect(),
+            trim_before: true,
+        };
+        let block = |color, pts: &[(f64, f64)]| Block {
+            color,
+            runs: vec![run(pts)],
+        };
+        let d = Design {
+            name: "t".into(),
+            blocks: vec![
+                block(
+                    [237, 23, 31],
+                    &[(-201.0, -150.0), (-150.0, -120.0), (-100.0, -150.0)],
+                ),
+                block([10, 85, 163], &[(40.0, 60.0), (90.0, 101.0), (150.0, 60.0)]),
+                block(
+                    [0, 140, 70],
+                    &[(-60.0, 120.0), (-20.0, 151.0), (30.0, 120.0)],
+                ),
+            ],
+            ..Design::default()
+        };
+        let f = read_stitch_file(&more::write_vp3(&d), "vp3").unwrap();
+        assert_eq!(f.blocks.len(), 3);
+        for (k, (read, written)) in f.blocks.iter().zip(&d.blocks).enumerate() {
+            let pts: Vec<P> = read.runs.iter().flatten().copied().collect();
+            for want in &written.runs[0].pts {
+                assert!(
+                    pts.iter().any(|p| p.dist(*want) < 1e-6),
+                    "thread {k}: {want:?} read back as {pts:?}"
+                );
             }
         }
     }

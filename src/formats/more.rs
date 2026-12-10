@@ -5,6 +5,8 @@
 // as three jumps of nothing, instead of being left out.
 // Modified for EmbroIQ, 2026-11-29: a cut before a move of one or two jumps is
 // padded to three jumps with jumps of nothing (it didn't read as a cut).
+// Modified for EmbroIQ, 2026-12-10: VP3's center and each thread's start and
+// end are rounded to a whole unit, not cut, so no thread moves 0.1 mm.
 
 use super::jef_data::JEF_PALETTE;
 use super::read::JUMPS_FOR_TRIM;
@@ -239,7 +241,10 @@ pub fn write_vp3_with(d: &Design, opt: &ExportOptions) -> Vec<u8> {
     let design_block = f.len();
     be32(&mut f, 0);
     let (w, h) = (b.width(), b.height());
-    let (cx, cy) = (b.max.x - w / 2.0, b.max.y - h / 2.0);
+    // The center on a whole unit, as the reader adds it back to each thread's
+    // start: an odd width or height puts the true center on a half unit, and
+    // cutting both it and the offsets from it moved a thread 0.1 mm.
+    let (cx, cy) = ((b.max.x - w / 2.0).round(), (b.max.y - h / 2.0).round());
     be32(&mut f, (cx as i64) * 100);
     be32(&mut f, (cy as i64) * -100);
     f.extend_from_slice(&[0, 0, 0]);
@@ -266,8 +271,8 @@ pub fn write_vp3_with(d: &Design, opt: &ExportOptions) -> Vec<u8> {
             _ => (0.0, 0.0),
         };
         let (lx, ly) = block.last().map(|c| (c.x, c.y)).unwrap_or((0.0, 0.0));
-        be32(&mut f, ((fx - cx) as i64) * 100);
-        be32(&mut f, (-(fy - cy) as i64) * 100);
+        be32(&mut f, ((fx - cx).round() as i64) * 100);
+        be32(&mut f, ((cy - fy).round() as i64) * 100);
         let color = d.blocks.get(bi).map(|b| b.color).unwrap_or([0, 0, 0]);
         f.extend_from_slice(&[
             0x01, 0x00, color[0], color[1], color[2], 0, 0, 0, 0x05, 0x28,
@@ -278,8 +283,8 @@ pub fn write_vp3_with(d: &Design, opt: &ExportOptions) -> Vec<u8> {
             &format!("#{:02x}{:02x}{:02x}", color[0], color[1], color[2]),
         );
         str8(&mut f, "");
-        be32(&mut f, ((lx - fx) as i64) * 100);
-        be32(&mut f, (-(ly - fy) as i64) * 100);
+        be32(&mut f, ((lx - fx).round() as i64) * 100);
+        be32(&mut f, ((fy - ly).round() as i64) * 100);
         // Stitches.
         f.extend_from_slice(&[0x00, 0x01, 0x00]);
         let stitch_block = f.len();

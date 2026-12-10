@@ -277,3 +277,15 @@ The embroidery Shapes tracer preserves alpha openings when retaining white. The 
   pass, in the same order. New tests
   `ids_repeated_thousands_of_times_get_the_next_free_suffix` and
   `a_splice_matches_replacing_from_the_end`.
+
+## 2026-12-10: VP3 threads start on their own stitches
+
+- `src/formats/more.rs`: `write_vp3_with` wrote the design's center and each
+  thread's start and end as offsets with `as i64`, which cuts the fraction
+  off. An odd width or height puts the center on a half unit, and then a
+  thread after the first, on one side of the center, was read back 0.1 mm
+  from its stitches (the reader adds the cut center back to the cut offset).
+  The center is now rounded to a whole unit and written as that, and each
+  offset is rounded from it, so a reader lands every thread on its own
+  stitches. A one-thread design and designs of even sizes are unchanged. New
+  test `a_vp3_of_three_threads_reads_back_on_its_stitches`.
